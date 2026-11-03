@@ -1359,7 +1359,7 @@ class _ShelvesPageState extends State<ShelvesPage> {
                 color: const Color(0xFFF2F2F2),
                 child: hasImage
                     ? Image.network(
-                        'http://cyphyai.usm.my:6000${shelf['image']}',
+                        'http://cyphyai.usm.my:6002${shelf['image']}',
                         fit: BoxFit.cover,
                         width: double.infinity,
                         height: double.infinity,

@@ -4,7 +4,7 @@
 // import 'package:shared_preferences/shared_preferences.dart';
 
 // class DeviceService {
-//   static const String baseUrl = 'http://cyphyai.usm.my:6000';
+//   static const String baseUrl = 'http://cyphyai.usm.my:6002';
 
 //   Future<String> _getAccessToken() async {
 //     final prefs = await SharedPreferences.getInstance();
@@ -76,7 +76,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 class DeviceService {
-  static const String baseUrl = 'http://cyphyai.usm.my:6000';
+  static const String baseUrl = 'http://cyphyai.usm.my:6002';
 
   Future<String> _getAccessToken() async {
     final prefs = await SharedPreferences.getInstance();

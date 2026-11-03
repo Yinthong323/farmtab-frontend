@@ -50,7 +50,7 @@ class _EditShelfPageState extends State<EditShelfPage>
   bool _isSavingInformation = false;
   bool _isSavingThresholds = false;
 
-  static const String baseUrl = 'http://cyphyai.usm.my:6000';
+  static const String baseUrl = 'http://cyphyai.usm.my:6002';
 
   @override
   void initState() {

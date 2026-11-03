@@ -4,7 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 class OrganisationService {
-  static const String baseUrl = 'http://cyphyai.usm.my:6000';
+  static const String baseUrl = 'http://cyphyai.usm.my:6002';
 
   // ============================================================
   // GET ACCESS TOKEN

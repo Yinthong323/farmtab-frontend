@@ -115,7 +115,7 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
     with SingleTickerProviderStateMixin {
   final ShelfService _shelfService = ShelfService();
 
-  static const String baseUrl = 'http://cyphyai.usm.my:6000';
+  static const String baseUrl = 'http://cyphyai.usm.my:6002';
 
   WebSocketChannel? _sensorChannel;
 
@@ -361,7 +361,7 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
       final shelfId = widget.shelf['id'];
 
       final uri = Uri.parse(
-        'ws://cyphyai.usm.my:6000/ws/sites/$siteId/shelves/$shelfId/sensor',
+        'ws://cyphyai.usm.my:6002/ws/sites/$siteId/shelves/$shelfId/sensor',
       );
 
       final channel = WebSocketChannel.connect(uri);
