@@ -2694,19 +2694,25 @@ class _GrowthMonitoringPageState extends State<GrowthMonitoringPage> {
     final siteId = widget.shelf['site_id'];
     final shelfId = widget.shelf['id'];
 
+    final transplantDate = DateTime.tryParse(
+      cycle['transplant_date']?.toString() ?? '',
+    );
+
     final harvested = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
         return _HarvestDialog(
           layerName: layerName,
-          onCheckPhoto: (requestId) {
+          transplantDate: transplantDate,
+          onCheckPhoto: (requestId, date) {
             return _layerService.getHarvestPhoto(
               siteId: siteId,
               shelfId: shelfId,
               layerId: layerId,
               cycleId: cycleId,
               requestId: requestId,
+              date: date,
             );
           },
           onRequestCapture: () {
@@ -2717,7 +2723,7 @@ class _GrowthMonitoringPageState extends State<GrowthMonitoringPage> {
               cycleId: cycleId,
             );
           },
-          onHarvest: (imageId, weightG, note) async {
+          onHarvest: (imageId, weightG, note, readyDate) async {
             await _layerService.harvestCycle(
               siteId: siteId,
               shelfId: shelfId,
@@ -2726,6 +2732,7 @@ class _GrowthMonitoringPageState extends State<GrowthMonitoringPage> {
               imageId: imageId,
               finalWeightG: weightG,
               note: note,
+              harvestDate: readyDate,
             );
           },
         );
@@ -3722,11 +3729,11 @@ class _AbortCycleDialogState extends State<_AbortCycleDialog> {
   }
 }
 
-// ============================================================
 // HARVEST DIALOG
 // ============================================================
-// Steps: find today's photo (or ask the camera for one) -> check the
-// photo and its canopy -> enter weight and note -> confirm.
+// Steps: choose the ready date (today by default) -> find that day's photo
+// (for today only: ask the camera for one) -> check the photo and its
+// canopy -> optional weight and note -> confirm.
 
 String _formatClock(DateTime dateTime) {
   final hour = dateTime.hour % 12 == 0 ? 12 : dateTime.hour % 12;
@@ -3739,19 +3746,30 @@ String _formatClock(DateTime dateTime) {
 class _HarvestDialog extends StatefulWidget {
   final String layerName;
 
-  // requestId == null: look for a photo taken today.
-  // requestId != null: follow the "capture now" job.
-  final Future<Map<String, dynamic>> Function(int? requestId) onCheckPhoto;
+  // The cycle's transplant date: the earliest ready date allowed.
+  final DateTime? transplantDate;
+
+  // requestId == null: look for a usable photo of [date] (null = today).
+  // requestId != null: follow the "capture now" job (today only).
+  final Future<Map<String, dynamic>> Function(int? requestId, DateTime? date)
+  onCheckPhoto;
 
   // Asks the camera for a new photo; returns the request id.
   final Future<int> Function() onRequestCapture;
 
   // Ends the cycle. imageId == null means "harvest without a final photo".
-  final Future<void> Function(int? imageId, double? weightG, String? note)
+  // readyDate is the day the lettuce was ready.
+  final Future<void> Function(
+    int? imageId,
+    double? weightG,
+    String? note,
+    DateTime readyDate,
+  )
   onHarvest;
 
   const _HarvestDialog({
     required this.layerName,
+    required this.transplantDate,
     required this.onCheckPhoto,
     required this.onRequestCapture,
     required this.onHarvest,
@@ -3774,10 +3792,15 @@ class _HarvestDialogState extends State<_HarvestDialog> {
   bool _isSaving = false;
   String? _error;
 
+  final DateTime _today = DateUtils.dateOnly(DateTime.now());
+  late DateTime _readyDate = _today;
+
+  bool get _isPastDate => _readyDate.isBefore(_today);
+
   @override
   void initState() {
     super.initState();
-    _checkToday();
+    _checkPhoto();
   }
 
   // Runs only when the dialog is really removed from the screen
@@ -3800,14 +3823,19 @@ class _HarvestDialogState extends State<_HarvestDialog> {
     });
   }
 
-  Future<void> _checkToday() async {
+  // Looks for a usable photo of the chosen ready date
+  Future<void> _checkPhoto() async {
     setState(() {
       _state = 'loading';
       _error = null;
+      _image = null;
     });
 
     try {
-      final result = await widget.onCheckPhoto(null);
+      final result = await widget.onCheckPhoto(
+        null,
+        _isPastDate ? _readyDate : null,
+      );
 
       if (!mounted) return;
 
@@ -3820,6 +3848,28 @@ class _HarvestDialogState extends State<_HarvestDialog> {
         _error = _plainError(e);
       });
     }
+  }
+
+  Future<void> _pickReadyDate() async {
+    final first = widget.transplantDate != null
+        ? DateUtils.dateOnly(widget.transplantDate!)
+        : _today.subtract(const Duration(days: 60));
+
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _readyDate,
+      firstDate: first,
+      lastDate: _today,
+      helpText: 'Day the lettuce was ready',
+    );
+
+    if (picked == null || !mounted) return;
+
+    setState(() {
+      _readyDate = DateUtils.dateOnly(picked);
+    });
+
+    await _checkPhoto();
   }
 
   Future<void> _captureNow() async {
@@ -3854,7 +3904,7 @@ class _HarvestDialogState extends State<_HarvestDialog> {
       if (!mounted) return;
 
       try {
-        final result = await widget.onCheckPhoto(requestId);
+        final result = await widget.onCheckPhoto(requestId, null);
 
         if (!mounted) return;
 
@@ -3882,15 +3932,23 @@ class _HarvestDialogState extends State<_HarvestDialog> {
   }
 
   Future<void> _submit() async {
-    final weight = double.tryParse(_weightController.text.trim());
+    // The weight is optional; if it is filled in, it must be valid
+    final weightText = _weightController.text.trim();
+    double? weight;
 
-    if (weight == null || weight <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter the harvested weight in grams.'),
-        ),
-      );
-      return;
+    if (weightText.isNotEmpty) {
+      weight = double.tryParse(weightText);
+
+      if (weight == null || weight <= 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'The weight must be a number above 0, or leave it empty.',
+            ),
+          ),
+        );
+        return;
+      }
     }
 
     setState(() {
@@ -3900,7 +3958,12 @@ class _HarvestDialogState extends State<_HarvestDialog> {
     try {
       final imageId = _state == 'no_photo' ? null : _image?['id'] as int?;
 
-      await widget.onHarvest(imageId, weight, _noteController.text.trim());
+      await widget.onHarvest(
+        imageId,
+        weight,
+        _noteController.text.trim(),
+        _readyDate,
+      );
 
       if (!mounted) return;
 
@@ -3977,6 +4040,60 @@ class _HarvestDialogState extends State<_HarvestDialog> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildDateRow() {
+    final transplant = widget.transplantDate;
+    final dayNumber = transplant == null
+        ? null
+        : _readyDate.difference(DateUtils.dateOnly(transplant)).inDays + 1;
+
+    final canChange =
+        !_isSaving && _state != 'waiting' && _state != 'measuring';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Row(
+        children: [
+          Icon(
+            Icons.event_available_rounded,
+            size: 20,
+            color: GrowthColors.accentStrong,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _label('Ready date'),
+                const SizedBox(height: 2),
+                Text(
+                  '${_formatShortDate(_readyDate)}'
+                  '${dayNumber == null ? '' : '  \u00B7  Day $dayNumber'}'
+                  '${_isPastDate ? '' : '  (today)'}',
+                  style: FarmTabTheme.font(
+                    size: 13,
+                    weight: FontWeight.w500,
+                    color: GrowthColors.body,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: canChange ? _pickReadyDate : null,
+            child: Text(
+              'Change',
+              style: FarmTabTheme.font(
+                size: 12.5,
+                weight: FontWeight.w600,
+                color: GrowthColors.accentStrong,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -4080,7 +4197,7 @@ class _HarvestDialogState extends State<_HarvestDialog> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 16),
-        _label('Total Harvested Weight (all plants)'),
+        _label('Total Harvested Weight (optional)'),
         const SizedBox(height: 8),
         TextField(
           controller: _weightController,
@@ -4095,16 +4212,22 @@ class _HarvestDialogState extends State<_HarvestDialog> {
         TextField(
           controller: _noteController,
           enabled: !_isSaving,
-          decoration: _layerFieldDecoration('e.g. leaves fill the pot'),
+          decoration: _layerFieldDecoration(
+            'e.g. ready date set by supervisor',
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildStateBody() {
     switch (_state) {
       case 'loading':
-        return _busy("Checking today's photo...");
+        return _busy(
+          _isPastDate
+              ? 'Checking the photo of ${_formatShortDate(_readyDate)}...'
+              : "Checking today's photo...",
+        );
 
       case 'waiting':
         return _busy('Taking a photo now. This can take up to a minute...');
@@ -4130,7 +4253,10 @@ class _HarvestDialogState extends State<_HarvestDialog> {
       case 'measure_failed':
         return _message(
           Icons.error_outline_rounded,
-          'The photo could not be measured. Retake the photo.',
+          _isPastDate
+              ? "This day's photo could not be measured. You can harvest "
+                    'without a photo, or choose another day.'
+              : 'The photo could not be measured. Retake the photo.',
           color: GrowthColors.red,
         );
 
@@ -4147,8 +4273,11 @@ class _HarvestDialogState extends State<_HarvestDialog> {
           children: [
             _message(
               Icons.warning_amber_rounded,
-              'Harvesting without a final photo. The final canopy will not '
-              'be recorded for this cycle.',
+              _isPastDate
+                  ? 'No usable photo was taken on this day. The cycle will '
+                        'be recorded without a final canopy.'
+                  : 'Harvesting without a final photo. The final canopy will '
+                        'not be recorded for this cycle.',
               color: GrowthColors.amber,
             ),
             _buildFields(),
@@ -4161,6 +4290,13 @@ class _HarvestDialogState extends State<_HarvestDialog> {
           children: [if (_image != null) _buildPhotoPreview(), _buildFields()],
         );
     }
+  }
+
+  Widget _buildBody() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [_buildDateRow(), _buildStateBody()],
+    );
   }
 
   Widget _cancelButton() {
@@ -4206,6 +4342,15 @@ class _HarvestDialogState extends State<_HarvestDialog> {
     );
   }
 
+  Widget _withoutPhotoAction() {
+    return _textAction('Harvest without photo', () {
+      setState(() {
+        _state = 'no_photo';
+        _image = null;
+      });
+    });
+  }
+
   List<Widget> _buildActions() {
     switch (_state) {
       case 'loading':
@@ -4216,25 +4361,19 @@ class _HarvestDialogState extends State<_HarvestDialog> {
       case 'needs_capture':
         return [
           _cancelButton(),
-          _textAction('Harvest without photo', () {
-            setState(() {
-              _state = 'no_photo';
-              _image = null;
-            });
-          }),
+          _withoutPhotoAction(),
           _primaryAction('Capture Now', _captureNow),
         ];
 
       case 'expired':
       case 'measure_failed':
+        // A past day cannot be photographed again
+        if (_isPastDate) {
+          return [_cancelButton(), _withoutPhotoAction()];
+        }
         return [
           _cancelButton(),
-          _textAction('Harvest without photo', () {
-            setState(() {
-              _state = 'no_photo';
-              _image = null;
-            });
-          }),
+          _withoutPhotoAction(),
           _primaryAction(
             _state == 'expired' ? 'Try Again' : 'Retake',
             _captureNow,
@@ -4242,7 +4381,7 @@ class _HarvestDialogState extends State<_HarvestDialog> {
         ];
 
       case 'error':
-        return [_cancelButton(), _primaryAction('Try Again', _checkToday)];
+        return [_cancelButton(), _primaryAction('Try Again', _checkPhoto)];
 
       case 'no_photo':
         return [
@@ -4253,7 +4392,8 @@ class _HarvestDialogState extends State<_HarvestDialog> {
       default: // ready
         return [
           _cancelButton(),
-          _textAction('Retake', _isSaving ? null : _captureNow),
+          if (!_isPastDate)
+            _textAction('Retake', _isSaving ? null : _captureNow),
           _primaryAction('Confirm Harvest', _isSaving ? null : _submit),
         ];
     }

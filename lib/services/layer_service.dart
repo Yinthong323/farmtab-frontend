@@ -438,21 +438,30 @@ class LayerService {
   // Which photo will be the final harvest photo?
   // The result has a "state":
   //   needs_capture  - no usable photo today; ask the camera for one
+  //   no_photo       - a past day was chosen and it has no usable photo
   //   waiting        - the camera has not answered yet
   //   measuring      - the photo arrived, the canopy is being measured
   //   ready          - usable ("image" is included)
   //   measure_failed - the photo could not be measured ("image" is included)
   //   expired        - the camera did not answer in time
+  // date: the ready date (null = today).
   Future<Map<String, dynamic>> getHarvestPhoto({
     required int siteId,
     required int shelfId,
     required int layerId,
     required int cycleId,
     int? requestId,
+    DateTime? date,
   }) async {
     final token = await _getAccessToken();
 
-    final query = requestId == null ? '' : '?request_id=$requestId';
+    final params = <String, String>{
+      if (requestId != null) 'request_id': '$requestId',
+      if (date != null) 'date': isoDate(date),
+    };
+    final query = params.isEmpty
+        ? ''
+        : '?${Uri(queryParameters: params).query}';
 
     final response = await http.get(
       Uri.parse(
@@ -496,6 +505,7 @@ class LayerService {
   }
 
   // Ends the cycle and records its final result.
+  // harvestDate: the day the lettuce was ready (null = today).
   Future<Map<String, dynamic>> harvestCycle({
     required int siteId,
     required int shelfId,
@@ -504,6 +514,7 @@ class LayerService {
     int? imageId,
     double? finalWeightG,
     String? note,
+    DateTime? harvestDate,
   }) async {
     final token = await _getAccessToken();
 
@@ -517,6 +528,7 @@ class LayerService {
         'image_id': imageId,
         'final_weight_g': finalWeightG,
         if (note != null && note.isNotEmpty) 'harvest_note': note,
+        if (harvestDate != null) 'harvest_date': isoDate(harvestDate),
       }),
     );
 
@@ -528,6 +540,12 @@ class LayerService {
 
     return Map<String, dynamic>.from(jsonDecode(response.body) as Map);
   }
+
+  // A plain date such as 2026-11-19 (what the backend expects).
+  static String isoDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-'
+      '${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
 
   // Turns '/uploads/layers/...' into a full URL the app can load.
   static String imageUrl(String path) => '$baseUrl$path';

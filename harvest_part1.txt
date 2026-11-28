@@ -1,0 +1,64 @@
+  // HARVEST
+  // ============================================================
+
+  Future<void> _showHarvestDialog(
+    Map<String, dynamic> layer,
+    Map<String, dynamic> cycle,
+  ) async {
+    final layerId = layer['layer_id'] as int;
+    final layerName = layer['display_name']?.toString() ?? 'Layer';
+    final cycleId = cycle['id'] as int;
+
+    final siteId = widget.shelf['site_id'];
+    final shelfId = widget.shelf['id'];
+
+    final harvested = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return _HarvestDialog(
+          layerName: layerName,
+          onCheckPhoto: (requestId) {
+            return _layerService.getHarvestPhoto(
+              siteId: siteId,
+              shelfId: shelfId,
+              layerId: layerId,
+              cycleId: cycleId,
+              requestId: requestId,
+            );
+          },
+          onRequestCapture: () {
+            return _layerService.requestHarvestCapture(
+              siteId: siteId,
+              shelfId: shelfId,
+              layerId: layerId,
+              cycleId: cycleId,
+            );
+          },
+          onHarvest: (imageId, weightG, note) async {
+            await _layerService.harvestCycle(
+              siteId: siteId,
+              shelfId: shelfId,
+              layerId: layerId,
+              cycleId: cycleId,
+              imageId: imageId,
+              finalWeightG: weightG,
+              note: note,
+            );
+          },
+        );
+      },
+    );
+
+    if (harvested != true || !mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$layerName harvested. The cycle has ended.')),
+    );
+
+    _loadLayers();
+  }
+
+  // ============================================================
+  // ABORT GROWING CYCLE
+  // ============================================================

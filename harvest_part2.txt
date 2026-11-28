@@ -1,0 +1,554 @@
+// HARVEST DIALOG
+// ============================================================
+// Steps: find today's photo (or ask the camera for one) -> check the
+// photo and its canopy -> enter weight and note -> confirm.
+
+String _formatClock(DateTime dateTime) {
+  final hour = dateTime.hour % 12 == 0 ? 12 : dateTime.hour % 12;
+  final minute = dateTime.minute.toString().padLeft(2, '0');
+  final period = dateTime.hour >= 12 ? 'PM' : 'AM';
+
+  return '$hour:$minute $period';
+}
+
+class _HarvestDialog extends StatefulWidget {
+  final String layerName;
+
+  // requestId == null: look for a photo taken today.
+  // requestId != null: follow the "capture now" job.
+  final Future<Map<String, dynamic>> Function(int? requestId) onCheckPhoto;
+
+  // Asks the camera for a new photo; returns the request id.
+  final Future<int> Function() onRequestCapture;
+
+  // Ends the cycle. imageId == null means "harvest without a final photo".
+  final Future<void> Function(int? imageId, double? weightG, String? note)
+  onHarvest;
+
+  const _HarvestDialog({
+    required this.layerName,
+    required this.onCheckPhoto,
+    required this.onRequestCapture,
+    required this.onHarvest,
+  });
+
+  @override
+  State<_HarvestDialog> createState() => _HarvestDialogState();
+}
+
+class _HarvestDialogState extends State<_HarvestDialog> {
+  final TextEditingController _weightController = TextEditingController();
+  final TextEditingController _noteController = TextEditingController();
+
+  // loading, needs_capture, waiting, measuring, ready,
+  // measure_failed, expired, no_photo, error
+  String _state = 'loading';
+
+  Map<String, dynamic>? _image;
+  bool _showOverlay = false;
+  bool _isSaving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkToday();
+  }
+
+  // Runs only when the dialog is really removed from the screen
+  @override
+  void dispose() {
+    _weightController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  String _plainError(Object e) => e.toString().replaceFirst('Exception: ', '');
+
+  void _applyResult(Map<String, dynamic> result) {
+    setState(() {
+      _state = result['state']?.toString() ?? 'error';
+      _image = result['image'] == null
+          ? null
+          : Map<String, dynamic>.from(result['image'] as Map);
+      _showOverlay = false;
+    });
+  }
+
+  Future<void> _checkToday() async {
+    setState(() {
+      _state = 'loading';
+      _error = null;
+    });
+
+    try {
+      final result = await widget.onCheckPhoto(null);
+
+      if (!mounted) return;
+
+      _applyResult(result);
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _state = 'error';
+        _error = _plainError(e);
+      });
+    }
+  }
+
+  Future<void> _captureNow() async {
+    setState(() {
+      _state = 'waiting';
+      _image = null;
+    });
+
+    try {
+      final requestId = await widget.onRequestCapture();
+
+      if (!mounted) return;
+
+      await _pollForPhoto(requestId);
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _state = 'error';
+        _error = _plainError(e);
+      });
+    }
+  }
+
+  // Asks the server every 4 seconds whether the photo has arrived
+  Future<void> _pollForPhoto(int requestId) async {
+    final deadline = DateTime.now().add(const Duration(minutes: 3));
+
+    while (mounted && DateTime.now().isBefore(deadline)) {
+      await Future.delayed(const Duration(seconds: 4));
+
+      if (!mounted) return;
+
+      try {
+        final result = await widget.onCheckPhoto(requestId);
+
+        if (!mounted) return;
+
+        final state = result['state']?.toString();
+
+        if (state == 'waiting' || state == 'measuring') {
+          setState(() {
+            _state = state ?? 'waiting';
+          });
+          continue;
+        }
+
+        _applyResult(result);
+        return;
+      } catch (_) {
+        // A short network problem: keep trying until the deadline
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _state = 'expired';
+      });
+    }
+  }
+
+  Future<void> _submit() async {
+    final weight = double.tryParse(_weightController.text.trim());
+
+    if (weight == null || weight <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter the harvested weight in grams.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+    });
+
+    try {
+      final imageId = _state == 'no_photo' ? null : _image?['id'] as int?;
+
+      await widget.onHarvest(imageId, weight, _noteController.text.trim());
+
+      if (!mounted) return;
+
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isSaving = false;
+      });
+
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(_plainError(e))));
+    }
+  }
+
+  // ------------------------------------------------------------
+  // Small building blocks
+  // ------------------------------------------------------------
+
+  Widget _label(String text) {
+    return Text(
+      text,
+      style: FarmTabTheme.font(
+        size: 13,
+        weight: FontWeight.w600,
+        color: GrowthColors.ink,
+      ),
+    );
+  }
+
+  Widget _busy(String text) {
+    return Row(
+      children: [
+        const SizedBox(
+          width: 20,
+          height: 20,
+          child: CircularProgressIndicator(
+            strokeWidth: 2.5,
+            color: GrowthColors.accentStrong,
+          ),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Text(
+            text,
+            style: FarmTabTheme.font(
+              size: 13.5,
+              weight: FontWeight.w400,
+              color: GrowthColors.body,
+              height: 1.4,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _message(IconData icon, String text, {Color? color}) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 22, color: color ?? GrowthColors.accent),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            text,
+            style: FarmTabTheme.font(
+              size: 13.5,
+              weight: FontWeight.w400,
+              color: GrowthColors.body,
+              height: 1.4,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPhotoPreview() {
+    final image = _image!;
+
+    final canopy = image['canopy'] == null
+        ? null
+        : Map<String, dynamic>.from(image['canopy'] as Map);
+
+    final overlay = canopy?['overlay_url']?.toString();
+    final hasOverlay = overlay != null && overlay.isNotEmpty;
+
+    final String path = (_showOverlay && overlay != null && overlay.isNotEmpty)
+        ? overlay
+        : image['image_url'].toString();
+
+    final url = LayerService.imageUrl(path);
+
+    final capturedAt = DateTime.tryParse(image['captured_at']?.toString() ?? '')
+        ?.toLocal();
+
+    final cm2 = canopy?['cm2'];
+    final pixels = canopy?['pixels'];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: AspectRatio(
+            aspectRatio: 4 / 3,
+            child: Image.network(
+              url,
+              key: ValueKey(url),
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) {
+                return Container(
+                  color: const Color(0xFFF7F7F7),
+                  alignment: Alignment.center,
+                  child: const Icon(
+                    Icons.broken_image_outlined,
+                    size: 30,
+                    color: Color(0xFFB0B0B0),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                capturedAt == null
+                    ? ''
+                    : 'Photo taken ${_formatShortDate(capturedAt)}, '
+                          '${_formatClock(capturedAt)}',
+                style: FarmTabTheme.font(
+                  size: 12,
+                  weight: FontWeight.w500,
+                  color: GrowthColors.muted,
+                ),
+              ),
+            ),
+            if (hasOverlay)
+              TextButton(
+                onPressed: () {
+                  setState(() {
+                    _showOverlay = !_showOverlay;
+                  });
+                },
+                child: Text(
+                  _showOverlay ? 'Show photo' : 'Show canopy',
+                  style: FarmTabTheme.font(
+                    size: 12.5,
+                    weight: FontWeight.w600,
+                    color: GrowthColors.accentStrong,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (pixels != null)
+          Text(
+            'Canopy: ${cm2 is num ? cm2.toStringAsFixed(1) : '--'} cm\u00B2 '
+            '(approx.)  \u00B7  $pixels green pixels',
+            style: FarmTabTheme.font(
+              size: 13,
+              weight: FontWeight.w600,
+              color: GrowthColors.ink,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildFields() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 16),
+        _label('Total Harvested Weight (all plants)'),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _weightController,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          enabled: !_isSaving,
+          decoration: _layerFieldDecoration('e.g. 850')
+              .copyWith(suffixText: 'g'),
+        ),
+        const SizedBox(height: 16),
+        _label('Note (optional)'),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _noteController,
+          enabled: !_isSaving,
+          decoration: _layerFieldDecoration('e.g. leaves fill the pot'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBody() {
+    switch (_state) {
+      case 'loading':
+        return _busy("Checking today's photo...");
+
+      case 'waiting':
+        return _busy('Taking a photo now. This can take up to a minute...');
+
+      case 'measuring':
+        return _busy('Photo received. Measuring the canopy...');
+
+      case 'needs_capture':
+        return _message(
+          Icons.lightbulb_outline_rounded,
+          'No photo has been taken today for this layer. Switch the grow '
+          'lights on, then press Capture Now.',
+        );
+
+      case 'expired':
+        return _message(
+          Icons.cloud_off_rounded,
+          'The camera did not answer in time. Check that its Raspberry Pi '
+          'is on, then try again.',
+          color: GrowthColors.amber,
+        );
+
+      case 'measure_failed':
+        return _message(
+          Icons.error_outline_rounded,
+          'The photo could not be measured. Retake the photo.',
+          color: GrowthColors.red,
+        );
+
+      case 'error':
+        return _message(
+          Icons.error_outline_rounded,
+          _error ?? 'Something went wrong.',
+          color: GrowthColors.red,
+        );
+
+      case 'no_photo':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _message(
+              Icons.warning_amber_rounded,
+              'Harvesting without a final photo. The final canopy will not '
+              'be recorded for this cycle.',
+              color: GrowthColors.amber,
+            ),
+            _buildFields(),
+          ],
+        );
+
+      default: // ready
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [if (_image != null) _buildPhotoPreview(), _buildFields()],
+        );
+    }
+  }
+
+  Widget _cancelButton() {
+    return TextButton(
+      onPressed: _isSaving ? null : () => Navigator.pop(context, false),
+      child: Text(
+        'Cancel',
+        style: FarmTabTheme.font(
+          size: 13.5,
+          weight: FontWeight.w600,
+          color: GrowthColors.muted,
+        ),
+      ),
+    );
+  }
+
+  Widget _textAction(String text, VoidCallback? onPressed) {
+    return TextButton(
+      onPressed: onPressed,
+      child: Text(
+        text,
+        style: FarmTabTheme.font(
+          size: 13.5,
+          weight: FontWeight.w600,
+          color: GrowthColors.accentStrong,
+        ),
+      ),
+    );
+  }
+
+  Widget _primaryAction(String text, VoidCallback? onPressed) {
+    return ElevatedButton(
+      style: GrowthStyle.primaryButton,
+      onPressed: onPressed,
+      child: Text(
+        text,
+        style: FarmTabTheme.font(
+          size: 13.5,
+          weight: FontWeight.w600,
+          color: Colors.white,
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildActions() {
+    switch (_state) {
+      case 'loading':
+      case 'waiting':
+      case 'measuring':
+        return [_cancelButton()];
+
+      case 'needs_capture':
+        return [
+          _cancelButton(),
+          _textAction('Harvest without photo', () {
+            setState(() {
+              _state = 'no_photo';
+              _image = null;
+            });
+          }),
+          _primaryAction('Capture Now', _captureNow),
+        ];
+
+      case 'expired':
+      case 'measure_failed':
+        return [
+          _cancelButton(),
+          _textAction('Harvest without photo', () {
+            setState(() {
+              _state = 'no_photo';
+              _image = null;
+            });
+          }),
+          _primaryAction(
+            _state == 'expired' ? 'Try Again' : 'Retake',
+            _captureNow,
+          ),
+        ];
+
+      case 'error':
+        return [_cancelButton(), _primaryAction('Try Again', _checkToday)];
+
+      case 'no_photo':
+        return [
+          _cancelButton(),
+          _primaryAction('Confirm Harvest', _isSaving ? null : _submit),
+        ];
+
+      default: // ready
+        return [
+          _cancelButton(),
+          _textAction('Retake', _isSaving ? null : _captureNow),
+          _primaryAction('Confirm Harvest', _isSaving ? null : _submit),
+        ];
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(
+        'Harvest \u00B7 ${widget.layerName}',
+        style: FarmTabTheme.font(
+          size: 16,
+          weight: FontWeight.w700,
+          color: GrowthColors.ink,
+        ),
+      ),
+      content: SingleChildScrollView(child: _buildBody()),
+      actions: _buildActions(),
+    );
+  }
+}
