@@ -1667,7 +1667,20 @@ class LayerDetailPage extends StatefulWidget {
   // One entry from the Growth Monitoring list (layer_id, code, display_name)
   final Map<String, dynamic> layer;
 
-  const LayerDetailPage({super.key, required this.shelf, required this.layer});
+  // A specific cycle to show (Growth History). Null = the active cycle,
+  // or the latest harvested one.
+  final int? cycleId;
+
+  // Past cycle opened from Growth History: view only, nothing can be changed.
+  final bool readOnly;
+
+  const LayerDetailPage({
+    super.key,
+    required this.shelf,
+    required this.layer,
+    this.cycleId,
+    this.readOnly = false,
+  });
 
   @override
   State<LayerDetailPage> createState() => _LayerDetailPageState();
@@ -1716,6 +1729,7 @@ class _LayerDetailPageState extends State<LayerDetailPage>
         siteId: widget.shelf['site_id'],
         shelfId: widget.shelf['id'],
         layerId: widget.layer['layer_id'] as int,
+        cycleId: widget.cycleId,
       );
 
       if (!mounted) return;
@@ -1751,8 +1765,29 @@ class _LayerDetailPageState extends State<LayerDetailPage>
     return list.map((d) => Map<String, dynamic>.from(d as Map)).toList();
   }
 
+  // Days up to the ready date. Photos taken after it (a late harvest)
+  // only appear in History and Quick View, marked "After harvest".
+  List<Map<String, dynamic>> get _cycleDays =>
+      _days.where((d) => d['after_ready_date'] != true).toList();
+
   List<Map<String, dynamic>> get _measuredDays =>
-      _days.where((d) => d['canopy_pixels'] != null).toList();
+      _cycleDays.where((d) => d['canopy_pixels'] != null).toList();
+
+  String get _status => _cycle?['status']?.toString() ?? '';
+
+  // The last day the History presets and date picker can reach:
+  // today for a running cycle, the last recorded day for a finished one.
+  DateTime get _rangeEnd {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    if (_status == 'ACTIVE' || _days.isEmpty) return today;
+
+    final last = DateTime.tryParse(_days.last['date']?.toString() ?? '');
+    if (last == null) return today;
+
+    return DateTime(last.year, last.month, last.day);
+  }
 
   // Days that pass the History filter
   List<Map<String, dynamic>> get _filteredDays {
@@ -1835,6 +1870,15 @@ class _LayerDetailPageState extends State<LayerDetailPage>
     final minute = dateTime.minute.toString().padLeft(2, '0');
 
     return '$hour:$minute ${dateTime.hour >= 12 ? 'PM' : 'AM'}';
+  }
+
+  // The Malaysia date an aborted cycle ended. ended_at looks like
+  // "2026-11-20T21:05:00+08:00"; keep the date part so it is not
+  // shifted by time zone conversion.
+  String? _endedDay(Map<String, dynamic> cycle) {
+    final text = cycle['ended_at']?.toString();
+    if (text == null || text.length < 10) return null;
+    return text.substring(0, 10);
   }
 
   // ============================================================
@@ -1989,6 +2033,10 @@ class _LayerDetailPageState extends State<LayerDetailPage>
         children: cycle == null
             ? [_buildNoCycleState()]
             : [
+                if (widget.readOnly) ...[
+                  _buildPastCycleBanner(cycle),
+                  const SizedBox(height: 14),
+                ],
                 _buildCycleCard(cycle),
                 const SizedBox(height: 16),
                 _buildLatestPhotoCard(),
@@ -2034,10 +2082,49 @@ class _LayerDetailPageState extends State<LayerDetailPage>
     );
   }
 
+  // ── Past cycle banner (Growth History, read only) ──────────
+
+  Widget _buildPastCycleBanner(Map<String, dynamic> cycle) {
+    final isAborted = cycle['status']?.toString() == 'ABORTED';
+
+    final text = isAborted
+        ? 'Past cycle, aborted on ${_date(_endedDay(cycle))}'
+        : 'Past cycle, harvested on ${_date(cycle['harvest_date'])}';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: isAborted ? GrowthColors.redSoft : GrowthColors.amberSoft,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.lock_clock_outlined,
+            size: 18,
+            color: isAborted ? GrowthColors.red : GrowthColors.amber,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '$text  ·  view only',
+              style: GrowthStyle.text(
+                size: 12.5,
+                weight: FontWeight.w600,
+                color: GrowthColors.body,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   // ── Cycle card ─────────────────────────────────────────────
 
   Widget _buildCycleCard(Map<String, dynamic> cycle) {
     final isHarvested = cycle['status']?.toString() == 'HARVESTED';
+    final isAborted = cycle['status']?.toString() == 'ABORTED';
     final day = cycle['current_day'];
 
     final weight = _num(cycle['final_weight_g']);
@@ -2089,13 +2176,22 @@ class _LayerDetailPageState extends State<LayerDetailPage>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                GrowthStyle.pill(
-                  isHarvested ? 'Harvested' : 'Growing',
-                  isHarvested ? GrowthColors.amber : GrowthColors.accentStrong,
-                  isHarvested
-                      ? GrowthColors.amberSoft
-                      : GrowthColors.accentSoft,
-                ),
+                if (isAborted)
+                  GrowthStyle.pill(
+                    'Aborted',
+                    GrowthColors.red,
+                    GrowthColors.redSoft,
+                  )
+                else
+                  GrowthStyle.pill(
+                    isHarvested ? 'Harvested' : 'Growing',
+                    isHarvested
+                        ? GrowthColors.amber
+                        : GrowthColors.accentStrong,
+                    isHarvested
+                        ? GrowthColors.amberSoft
+                        : GrowthColors.accentSoft,
+                  ),
                 const SizedBox(height: 12),
                 _infoLine(
                   Icons.event_rounded,
@@ -2113,6 +2209,13 @@ class _LayerDetailPageState extends State<LayerDetailPage>
                     Icons.agriculture_rounded,
                     'Harvested ${_date(cycle['harvest_date'])}'
                     '${weight == null ? '' : '  \u00B7  ${_thousands(weight)} g'}',
+                  ),
+                ],
+                if (isAborted) ...[
+                  const SizedBox(height: 6),
+                  _infoLine(
+                    Icons.block_rounded,
+                    'Aborted ${_date(_endedDay(cycle))}',
                   ),
                 ],
               ],
@@ -2145,7 +2248,8 @@ class _LayerDetailPageState extends State<LayerDetailPage>
   // ── Latest photo ───────────────────────────────────────────
 
   Widget _buildLatestPhotoCard() {
-    final withPhoto = _days.where((d) => d['image'] != null).toList();
+    // The latest photo up to the ready date
+    final withPhoto = _cycleDays.where((d) => d['image'] != null).toList();
 
     if (withPhoto.isEmpty) {
       return Container(
@@ -2154,7 +2258,9 @@ class _LayerDetailPageState extends State<LayerDetailPage>
         child: Row(
           children: [
             GrowthStyle.iconChip(
-              Icons.hourglass_empty_rounded,
+              widget.readOnly
+                  ? Icons.no_photography_outlined
+                  : Icons.hourglass_empty_rounded,
               GrowthColors.accentStrong,
               GrowthColors.accentSoft,
               size: 46,
@@ -2162,7 +2268,9 @@ class _LayerDetailPageState extends State<LayerDetailPage>
             const SizedBox(width: 14),
             Expanded(
               child: Text(
-                'No photo in this cycle yet. Cameras take a photo every day at 8:00 PM.',
+                widget.readOnly
+                    ? 'No images'
+                    : 'No photo in this cycle yet. Cameras take a photo every day at 8:00 PM.',
                 style: GrowthStyle.text(
                   size: 13,
                   weight: FontWeight.w400,
@@ -2690,30 +2798,44 @@ class _LayerDetailPageState extends State<LayerDetailPage>
 
     final days = _filteredDays.reversed.toList();
 
+    // Cards above the day list
+    final header = <Widget>[
+      if (widget.readOnly) ...[
+        _buildPastCycleBanner(_cycle!),
+        const SizedBox(height: 14),
+      ],
+      _buildFilterCard(days),
+      const SizedBox(height: 16),
+    ];
+
+    // Built lazily: a day card (and its photo) is only created when it
+    // scrolls into view, so a long cycle does not load every photo at once.
     return RefreshIndicator(
       color: GrowthColors.accent,
       onRefresh: _load,
-      child: ListView(
+      child: ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-        children: [
-          _buildFilterCard(days),
-          const SizedBox(height: 16),
-          if (days.isEmpty)
-            SizedBox(
+        itemCount: header.length + (days.isEmpty ? 1 : days.length),
+        itemBuilder: (context, index) {
+          if (index < header.length) return header[index];
+
+          if (days.isEmpty) {
+            return SizedBox(
               height: 220,
               child: _chartEmpty(
                 _filterActive
                     ? 'No days match this filter.'
                     : 'No days recorded in this cycle yet.',
               ),
-            )
-          else
-            for (final entry in days) ...[
-              _buildHistoryEntry(entry),
-              const SizedBox(height: 14),
-            ],
-        ],
+            );
+          }
+
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: _buildHistoryEntry(days[index - header.length]),
+          );
+        },
       ),
     );
   }
@@ -2932,12 +3054,12 @@ class _LayerDetailPageState extends State<LayerDetailPage>
       side: const BorderSide(color: GrowthColors.line),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       onPressed: () {
-        final now = DateTime.now();
-        final today = DateTime(now.year, now.month, now.day);
+        // Counted back from today, or from the last day of a finished cycle
+        final end = _rangeEnd;
 
         setState(() {
-          _filterFrom = today.subtract(Duration(days: days - 1));
-          _filterTo = today;
+          _filterFrom = end.subtract(Duration(days: days - 1));
+          _filterTo = end;
         });
       },
     );
@@ -2948,22 +3070,23 @@ class _LayerDetailPageState extends State<LayerDetailPage>
         DateTime.tryParse(_cycle?['transplant_date']?.toString() ?? '') ??
         DateTime(2020);
 
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
+    // Today for a running cycle, the last recorded day for a finished one
+    final last = _rangeEnd;
 
-    final first = DateTime(cycleStart.year, cycleStart.month, cycleStart.day);
+    var first = DateTime(cycleStart.year, cycleStart.month, cycleStart.day);
+    if (first.isAfter(last)) first = last;
 
     DateTime initial =
-        (isFrom ? _filterFrom : _filterTo) ?? (isFrom ? first : today);
+        (isFrom ? _filterFrom : _filterTo) ?? (isFrom ? first : last);
 
     if (initial.isBefore(first)) initial = first;
-    if (initial.isAfter(today)) initial = today;
+    if (initial.isAfter(last)) initial = last;
 
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
       firstDate: first,
-      lastDate: today,
+      lastDate: last,
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
@@ -3099,6 +3222,14 @@ class _LayerDetailPageState extends State<LayerDetailPage>
                     'Harvest',
                     GrowthColors.amber,
                     GrowthColors.amberSoft,
+                  ),
+                // Taken after the ready date (late harvest): shown, but
+                // not part of the cycle's chart or summary
+                if (entry['after_ready_date'] == true)
+                  GrowthStyle.pill(
+                    'After harvest',
+                    GrowthColors.body,
+                    GrowthColors.line,
                   ),
               ],
             ),
@@ -3256,11 +3387,18 @@ class _LayerDetailPageState extends State<LayerDetailPage>
   Widget _networkImage(String path) {
     final url = LayerService.imageUrl(path);
 
+    // Decode at about screen size, not the full camera resolution,
+    // so a long list of photos uses much less memory
+    final media = MediaQuery.of(context);
+    final decodeWidth =
+        (media.size.width * media.devicePixelRatio).round().clamp(320, 1600);
+
     return Image.network(
       url,
       key: ValueKey(url),
       fit: BoxFit.cover,
       width: double.infinity,
+      cacheWidth: decodeWidth,
       loadingBuilder: (context, child, progress) {
         if (progress == null) return child;
 
@@ -3359,13 +3497,15 @@ class _LayerDetailPageState extends State<LayerDetailPage>
           ),
           const SizedBox(height: 14),
           Text(
-            'No growing cycle yet',
+            widget.readOnly ? 'Cycle not found' : 'No growing cycle yet',
             style: GrowthStyle.text(size: 16, weight: FontWeight.w800),
           ),
           const SizedBox(height: 6),
           Text(
-            'Start a cycle for this layer on the Growth Monitoring page. '
-            'Its daily photos and canopy trends will appear here.',
+            widget.readOnly
+                ? 'This past cycle could not be loaded for this layer.'
+                : 'Start a cycle for this layer on the Growth Monitoring page. '
+                      'Its daily photos and canopy trends will appear here.',
             textAlign: TextAlign.center,
             style: GrowthStyle.text(
               size: 13,

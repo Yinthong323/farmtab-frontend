@@ -15,6 +15,7 @@ import '../../services/shelf_service.dart';
 import '../notifications/shelf_notifications_page.dart';
 import '../../services/notification_service.dart';
 import 'growth_monitoring_page.dart';
+import 'growth_history_page.dart';
 import 'quick_actions.dart';
 
 // ─────────────────────────────────────────────────────────────
@@ -92,6 +93,7 @@ enum ShelfFunction {
   thresholdSettings,
   shelfSettings,
   growthMonitoring,
+  growthHistory,
   simulation,
   aiAssistant,
   deviceManagement,
@@ -612,6 +614,11 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
         icon = Icons.eco_rounded;
         break;
 
+      case ShelfFunction.growthHistory:
+        title = 'Growth History';
+        icon = Icons.history_rounded;
+        break;
+
       case ShelfFunction.simulation:
         title = 'Simulation';
         icon = Icons.science_rounded;
@@ -735,6 +742,13 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
 
       case ShelfFunction.growthMonitoring:
         return GrowthMonitoringPage(
+          shelf: widget.shelf,
+          organisation: widget.organisation,
+          embedded: true,
+        );
+
+      case ShelfFunction.growthHistory:
+        return GrowthHistoryPage(
           shelf: widget.shelf,
           organisation: widget.organisation,
           embedded: true,
@@ -2466,6 +2480,13 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
                   icon: Icons.eco_rounded,
                   title: 'Growth Monitoring',
                   function: ShelfFunction.growthMonitoring,
+                ),
+
+                _buildFunctionTile(
+                  bottomSheetContext: bottomSheetContext,
+                  icon: Icons.history_rounded,
+                  title: 'Growth History',
+                  function: ShelfFunction.growthHistory,
                 ),
 
                 _buildFunctionTile(

@@ -427,6 +427,32 @@ class LayerService {
   }
 
   // ------------------------------------------------------------
+  // Growth History: every layer of the shelf with its past cycles
+  // (harvested, and aborted ones that have data), newest first.
+  // ------------------------------------------------------------
+  Future<List<Map<String, dynamic>>> getCycleHistory({
+    required int siteId,
+    required int shelfId,
+  }) async {
+    final token = await _getAccessToken();
+
+    final response = await http.get(
+      Uri.parse('$baseUrl/sites/$siteId/shelves/$shelfId/cycle-history'),
+      headers: {'Authorization': 'Bearer $token'},
+    );
+
+    if (response.statusCode != 200) {
+      throw Exception(_errorMessage(response, 'Unable to load growth history.'));
+    }
+
+    final data = jsonDecode(response.body) as List<dynamic>;
+
+    return data
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList();
+  }
+
+  // ------------------------------------------------------------
   // HARVEST
   // ------------------------------------------------------------
 

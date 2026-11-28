@@ -506,6 +506,12 @@ class _QuickViewPageState extends State<QuickViewPage> {
                   GrowthColors.amber,
                   GrowthColors.amberSoft,
                 ),
+              if (entry['after_ready_date'] == true)
+                GrowthStyle.pill(
+                  'After harvest',
+                  GrowthColors.body,
+                  GrowthColors.line,
+                ),
             ],
           ),
           const SizedBox(height: 12),
