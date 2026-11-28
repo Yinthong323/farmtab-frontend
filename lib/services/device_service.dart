@@ -175,4 +175,109 @@ class DeviceService {
 
     throw Exception('Unable to check the device connection.');
   }
+
+  // ============================================================
+  // CAMERAS (Raspberry Pi cameras, serial "C-" + Wi-Fi MAC)
+  // ============================================================
+
+  // Reads the server's "detail" message from a failed response.
+  String _detail(http.Response response, String fallback) {
+    try {
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+
+      if (data is Map && data['detail'] is String) {
+        return data['detail'] as String;
+      }
+
+      if (data is Map && data['detail'] is List) {
+        return 'Please check the values you entered.';
+      }
+    } catch (_) {
+      // Keep the fallback message.
+    }
+
+    return fallback;
+  }
+
+  // Every camera of the organisation, with its site, shelf and layer.
+  Future<List<Map<String, dynamic>>> getCameras({
+    required int organisationId,
+  }) async {
+    final token = await _getAccessToken();
+
+    final response = await http.get(
+      Uri.parse('$baseUrl/organisations/$organisationId/cameras'),
+      headers: {'Authorization': 'Bearer $token'},
+    );
+
+    if (response.statusCode != 200) {
+      throw Exception(_detail(response, 'Unable to load cameras.'));
+    }
+
+    final data = jsonDecode(utf8.decode(response.bodyBytes)) as List<dynamic>;
+
+    return data
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList();
+  }
+
+  // Register a camera on a layer (Admin only).
+  // The password is sent once and never returned by the server.
+  Future<Map<String, dynamic>> registerCamera({
+    required int siteId,
+    required String serialNumber,
+    String? name,
+    required String password,
+    required int shelfId,
+    required int layerId,
+  }) async {
+    final token = await _getAccessToken();
+
+    final response = await http.post(
+      Uri.parse('$baseUrl/sites/$siteId/devices'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'serial_number': serialNumber,
+        'name': (name == null || name.trim().isEmpty) ? null : name.trim(),
+        'password': password,
+        'shelf_id': shelfId,
+        'layer_id': layerId,
+      }),
+    );
+
+    if (response.statusCode != 200) {
+      throw Exception(_detail(response, 'Unable to register the camera.'));
+    }
+
+    final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map;
+
+    return Map<String, dynamic>.from(data['device'] as Map);
+  }
+
+  // Move a camera to another layer of the same site (Admin only).
+  // The server refuses (409) while the current layer has an active cycle.
+  Future<void> reassignCamera({
+    required int siteId,
+    required int deviceId,
+    required int shelfId,
+    required int layerId,
+  }) async {
+    final token = await _getAccessToken();
+
+    final response = await http.put(
+      Uri.parse('$baseUrl/sites/$siteId/devices/$deviceId/layer'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'shelf_id': shelfId, 'layer_id': layerId}),
+    );
+
+    if (response.statusCode != 200) {
+      throw Exception(_detail(response, 'Unable to move the camera.'));
+    }
+  }
 }

@@ -668,8 +668,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'camera_devices.dart';
 import 'device_detail_page.dart';
 import 'device_status.dart';
+import 'register_device_page.dart';
 import '../../services/device_service.dart';
 
 // ─────────────────────────────────────────────────────────────
@@ -748,6 +750,31 @@ class _DevicesPageState extends State<DevicesPage> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
+  // Registered cameras (Raspberry Pi, serial C-...)
+  List<Map<String, dynamic>> _cameras = [];
+  String? _camerasError;
+
+  bool get _isAdmin => widget.organisation['role'] == 'ADMIN';
+
+  List<Map<String, dynamic>> get _filteredCameras {
+    if (_searchQuery.trim().isEmpty) return _cameras;
+
+    final query = _searchQuery.trim().toLowerCase();
+
+    return _cameras.where((camera) {
+      final text = [
+        camera['serial_number'],
+        camera['name'],
+        (camera['site'] as Map?)?['name'],
+        (camera['shelf'] as Map?)?['name'],
+        (camera['layer'] as Map?)?['display_name'],
+        (camera['layer'] as Map?)?['code'],
+      ].whereType<Object>().join(' ').toLowerCase();
+
+      return text.contains(query);
+    }).toList();
+  }
+
   List<Map<String, dynamic>> get _filteredDevices {
     if (_searchQuery.trim().isEmpty) return _devices;
 
@@ -800,8 +827,24 @@ class _DevicesPageState extends State<DevicesPage> {
 
       if (!mounted) return;
 
+      // Cameras load separately: a problem there must not hide the sensors
+      List<Map<String, dynamic>> cameras = _cameras;
+      String? camerasError;
+
+      try {
+        cameras = await _deviceService.getCameras(
+          organisationId: organisationId,
+        );
+      } catch (e) {
+        camerasError = e.toString().replaceFirst('Exception: ', '');
+      }
+
+      if (!mounted) return;
+
       setState(() {
         _devices = devices;
+        _cameras = cameras;
+        _camerasError = camerasError;
         _isLoading = false;
       });
 
@@ -865,7 +908,136 @@ class _DevicesPageState extends State<DevicesPage> {
       backgroundColor: FarmTabTheme.white,
       appBar: _buildAppBar(),
       body: _buildBody(),
+      floatingActionButton: _isAdmin && !_isLoading
+          ? FloatingActionButton.extended(
+              onPressed: _openRegisterDevice,
+              backgroundColor: FarmTabTheme.grove,
+              foregroundColor: FarmTabTheme.white,
+              icon: const Icon(Icons.add_rounded),
+              label: Text(
+                'Register Device',
+                style: FarmTabTheme.font(
+                  size: 14,
+                  weight: FontWeight.w600,
+                  color: FarmTabTheme.white,
+                ),
+              ),
+            )
+          : null,
     );
+  }
+
+  Future<void> _openRegisterDevice() async {
+    final device = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => RegisterDevicePage(
+          organisation: widget.organisation,
+          cameras: _cameras,
+        ),
+      ),
+    );
+
+    if (device == null || !mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Camera ${device['serial_number']} registered. '
+          'The password is not shown again.',
+        ),
+      ),
+    );
+
+    _loadDevices();
+  }
+
+  Future<void> _reassignCamera(Map<String, dynamic> camera) async {
+    final moved = await showReassignCameraDialog(
+      context,
+      camera: camera,
+      allCameras: _cameras,
+    );
+
+    if (!moved || !mounted) return;
+
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Camera moved.')));
+
+    _loadDevices();
+  }
+
+  // ── CAMERAS SECTION ────────────────────────────────────────
+
+  List<Widget> _buildCameraSlivers() {
+    final cameras = _filteredCameras;
+
+    return [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
+          child: Text(
+            'Cameras  \u00B7  ${cameras.length}',
+            style: FarmTabTheme.font(
+              size: 13,
+              weight: FontWeight.w500,
+              color: FarmTabTheme.textM,
+            ),
+          ),
+        ),
+      ),
+      if (_camerasError != null)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+            child: Text(
+              'Cameras could not be loaded: $_camerasError',
+              style: FarmTabTheme.font(
+                size: 12.5,
+                weight: FontWeight.w500,
+                color: FarmTabTheme.alertRed,
+              ),
+            ),
+          ),
+        )
+      else if (cameras.isEmpty)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+            child: Text(
+              _cameras.isEmpty
+                  ? 'No cameras registered yet.'
+                  : 'No matching cameras.',
+              style: FarmTabTheme.font(
+                size: 12.5,
+                weight: FontWeight.w400,
+                color: FarmTabTheme.textM,
+              ),
+            ),
+          ),
+        )
+      else
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+          sliver: SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, index) => Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: CameraCard(
+                  camera: cameras[index],
+                  onReassign: _isAdmin
+                      ? () => _reassignCamera(cameras[index])
+                      : null,
+                ),
+              ),
+              childCount: cameras.length,
+            ),
+          ),
+        ),
+      // Room for the Register Device button
+      const SliverToBoxAdapter(child: SizedBox(height: 90)),
+    ];
   }
 
   // ── APP BAR ────────────────────────────────────────────────
@@ -1072,7 +1244,7 @@ class _DevicesPageState extends State<DevicesPage> {
       );
     }
 
-    if (_devices.isEmpty) {
+    if (_devices.isEmpty && _cameras.isEmpty && _camerasError == null) {
       return RefreshIndicator(
         color: FarmTabTheme.grove,
         onRefresh: _loadDevices,
@@ -1151,7 +1323,9 @@ class _DevicesPageState extends State<DevicesPage> {
             ),
           ),
 
-          if (_filteredDevices.isEmpty)
+          if (_filteredDevices.isEmpty && _filteredCameras.isNotEmpty)
+            const SliverToBoxAdapter(child: SizedBox.shrink())
+          else if (_filteredDevices.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
               child: Center(
@@ -1208,6 +1382,8 @@ class _DevicesPageState extends State<DevicesPage> {
                 ),
               ),
             ),
+
+          ..._buildCameraSlivers(),
         ],
       ),
     );

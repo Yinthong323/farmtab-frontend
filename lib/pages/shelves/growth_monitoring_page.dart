@@ -2116,6 +2116,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/layer_service.dart';
+import 'add_layer_dialog.dart';
 import 'growth_style.dart';
 import 'layer_detail_page.dart';
 import 'shelf_detail_page.dart' show FarmTabTheme;
@@ -2184,6 +2185,30 @@ class _GrowthMonitoringPageState extends State<GrowthMonitoringPage> {
     }
   }
 
+  // Only organisation admins may add layers (the server checks this too)
+  bool get _isAdmin => widget.organisation['role'] == 'ADMIN';
+
+  Future<void> _addLayer() async {
+    final layer = await showAddLayerDialog(
+      context,
+      siteId: widget.shelf['site_id'] as int,
+      shelfId: widget.shelf['id'] as int,
+    );
+
+    if (layer == null || !mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '${layer['display_name']} (${layer['code']}) added. '
+          'Register its camera on the Devices page.',
+        ),
+      ),
+    );
+
+    _loadLayers();
+  }
+
   // ============================================================
   // BUILD
   // ============================================================
@@ -2245,6 +2270,26 @@ class _GrowthMonitoringPageState extends State<GrowthMonitoringPage> {
             ],
           ),
         ),
+        if (_isAdmin) ...[
+          OutlinedButton.icon(
+            style: GrowthStyle.outlinedButton,
+            onPressed: _addLayer,
+            icon: const Icon(
+              Icons.add_rounded,
+              size: 18,
+              color: GrowthColors.accentStrong,
+            ),
+            label: Text(
+              'Add Layer',
+              style: GrowthStyle.text(
+                size: 13,
+                weight: FontWeight.w700,
+                color: GrowthColors.accentStrong,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+        ],
         Material(
           color: Colors.white,
           shape: const CircleBorder(side: BorderSide(color: GrowthColors.line)),

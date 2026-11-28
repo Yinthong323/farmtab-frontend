@@ -453,6 +453,42 @@ class LayerService {
   }
 
   // ------------------------------------------------------------
+  // Add a camera layer to a shelf (Admin only).
+  // side: null, 'LEFT' or 'RIGHT'. The server makes the code (L2-LEFT, L2).
+  // ------------------------------------------------------------
+  Future<Map<String, dynamic>> addLayer({
+    required int siteId,
+    required int shelfId,
+    required int level,
+    String? side,
+    String? displayName,
+  }) async {
+    final token = await _getAccessToken();
+
+    final response = await http.post(
+      Uri.parse('$baseUrl/sites/$siteId/shelves/$shelfId/layers'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'level': level,
+        'side': side,
+        if (displayName != null && displayName.trim().isNotEmpty)
+          'display_name': displayName.trim(),
+      }),
+    );
+
+    if (response.statusCode != 200) {
+      throw Exception(_errorMessage(response, 'Unable to add the layer.'));
+    }
+
+    final body = jsonDecode(response.body) as Map;
+
+    return Map<String, dynamic>.from(body['layer'] as Map);
+  }
+
+  // ------------------------------------------------------------
   // HARVEST
   // ------------------------------------------------------------
 
