@@ -1683,9 +1683,6 @@ class _LayerDetailPageState extends State<LayerDetailPage>
   bool _isLoading = true;
   String? _error;
 
-  // 0 = canopy area, 1 = green pixels, 2 = growth rate
-  int _chartIndex = 0;
-
   // Photo / canopy overlay switches
   final Set<int> _overlayDays = {};
   bool _heroOverlay = false;
@@ -2002,8 +1999,10 @@ class _LayerDetailPageState extends State<LayerDetailPage>
                 const SizedBox(height: 26),
                 _sectionTitle('Trends', 'Day by day since transplant'),
                 const SizedBox(height: 12),
-                _buildChartCard(),
-                const SizedBox(height: 14),
+                for (final chart in _trendCharts) ...[
+                  _buildChartCard(chart),
+                  const SizedBox(height: 14),
+                ],
                 _buildFootnote(),
               ],
       ),
@@ -2438,77 +2437,36 @@ class _LayerDetailPageState extends State<LayerDetailPage>
 
   // ── Charts ─────────────────────────────────────────────────
 
-  Widget _buildChartCard() {
-    const labels = ['Canopy Area', 'Green Pixels', 'Growth Rate'];
+  // The charts on the Trends card, top to bottom.
+  // To add a graph, add one more _TrendChart here.
+  List<_TrendChart> get _trendCharts => [
+    _TrendChart(
+      title: 'Green Pixels',
+      valueKey: 'canopy_pixels',
+      color: GrowthColors.teal,
+      unit: ' px',
+      format: _thousands,
+      emptyText: 'Canopy data appears after the first photo of this cycle.',
+    ),
+  ];
 
+  Widget _buildChartCard(_TrendChart chart) {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
       decoration: GrowthStyle.card(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            height: 40,
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: GrowthColors.page,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              children: List.generate(labels.length, (index) {
-                final selected = _chartIndex == index;
-
-                return Expanded(
-                  child: GestureDetector(
-                    onTap: () => setState(() => _chartIndex = index),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
-                      decoration: BoxDecoration(
-                        color: selected ? Colors.white : Colors.transparent,
-                        borderRadius: BorderRadius.circular(10),
-                        boxShadow: selected
-                            ? [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(0.06),
-                                  blurRadius: 6,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ]
-                            : null,
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        labels[index],
-                        style: GrowthStyle.text(
-                          size: 12,
-                          weight: FontWeight.w700,
-                          color: selected
-                              ? GrowthColors.accentStrong
-                              : GrowthColors.muted,
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              }),
-            ),
+          Text(
+            chart.title,
+            style: GrowthStyle.text(size: 13.5, weight: FontWeight.w700),
           ),
-          const SizedBox(height: 18),
-          Text(switch (_chartIndex) {
-            0 => 'Canopy area (cm\u00B2, approx.)',
-            1 => 'Green pixels',
-            _ => 'Growth rate (cm\u00B2 per day)',
-          }, style: GrowthStyle.text(size: 13.5, weight: FontWeight.w700)),
           const SizedBox(height: 14),
-          SizedBox(
-            height: 230,
-            child: _chartIndex == 2 ? _buildGrowthChart() : _buildCanopyChart(),
-          ),
+          SizedBox(height: 230, child: _buildLineChart(chart)),
         ],
       ),
     );
   }
-
   Widget _chartEmpty(String text) {
     return Center(
       child: Column(
@@ -2570,25 +2528,18 @@ class _LayerDetailPageState extends State<LayerDetailPage>
     );
   }
 
-  Widget _buildCanopyChart() {
-    final key = _chartIndex == 0 ? 'canopy_cm2' : 'canopy_pixels';
-    final unit = _chartIndex == 0 ? ' cm\u00B2' : ' px';
-    final lineColor = _chartIndex == 0
-        ? GrowthColors.accent
-        : GrowthColors.teal;
-
+  Widget _buildLineChart(_TrendChart chart) {
+    final lineColor = chart.color;
     final spots = <FlSpot>[];
 
     for (final day in _measuredDays) {
       final x = _num(day['day']);
-      final y = _num(day[key]);
+      final y = _num(day[chart.valueKey]);
       if (x != null && y != null) spots.add(FlSpot(x, y));
     }
 
     if (spots.isEmpty) {
-      return _chartEmpty(
-        'Canopy data appears after the first photo of this cycle.',
-      );
+      return _chartEmpty(chart.emptyText);
     }
 
     final minX = math.max(0.0, spots.first.x - 1);
@@ -2642,12 +2593,8 @@ class _LayerDetailPageState extends State<LayerDetailPage>
             fitInsideHorizontally: true,
             getTooltipItems: (touchedSpots) {
               return touchedSpots.map((spot) {
-                final value = _chartIndex == 0
-                    ? spot.y.toStringAsFixed(1)
-                    : _thousands(spot.y);
-
                 return LineTooltipItem(
-                  'Day ${spot.x.toInt()}\n$value$unit',
+                  'Day ${spot.x.toInt()}\n${chart.format(spot.y)}${chart.unit}',
                   GrowthStyle.text(
                     size: 12,
                     weight: FontWeight.w600,
@@ -2690,105 +2637,6 @@ class _LayerDetailPageState extends State<LayerDetailPage>
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildGrowthChart() {
-    final bars = <BarChartGroupData>[];
-    final values = <double>[];
-
-    for (final day in _days) {
-      final x = _num(day['day']);
-      final y = _num(day['growth_cm2_per_day']);
-      if (x == null || y == null) continue;
-
-      values.add(y);
-      bars.add(
-        BarChartGroupData(
-          x: x.toInt(),
-          barRods: [
-            BarChartRodData(
-              toY: y,
-              width: 16,
-              color: y >= 0 ? GrowthColors.accent : GrowthColors.red,
-              borderRadius: BorderRadius.circular(6),
-            ),
-          ],
-        ),
-      );
-    }
-
-    if (bars.isEmpty) {
-      return _chartEmpty('Growth rate appears once two days have photos.');
-    }
-
-    final maxValue = values.reduce(math.max);
-    final minValue = values.reduce(math.min);
-
-    double maxY = math.max(0.0, maxValue) * 1.25;
-    double minY = math.min(0.0, minValue) * 1.25;
-    if (maxY == 0 && minY == 0) maxY = 1;
-
-    final step = (maxY - minY) / 4;
-
-    return BarChart(
-      BarChartData(
-        alignment: BarChartAlignment.spaceAround,
-        minY: minY,
-        maxY: maxY,
-        gridData: FlGridData(
-          show: true,
-          drawVerticalLine: false,
-          horizontalInterval: step,
-          getDrawingHorizontalLine: (value) => FlLine(
-            color: value == 0 ? const Color(0xFFC9D3CD) : GrowthColors.line,
-            strokeWidth: 1,
-          ),
-        ),
-        borderData: FlBorderData(show: false),
-        titlesData: FlTitlesData(
-          topTitles: const AxisTitles(
-            sideTitles: SideTitles(showTitles: false),
-          ),
-          rightTitles: const AxisTitles(
-            sideTitles: SideTitles(showTitles: false),
-          ),
-          leftTitles: AxisTitles(
-            sideTitles: SideTitles(
-              showTitles: true,
-              reservedSize: 44,
-              interval: step,
-              getTitlesWidget: _valueLabel,
-            ),
-          ),
-          bottomTitles: AxisTitles(
-            sideTitles: SideTitles(
-              showTitles: true,
-              reservedSize: 28,
-              getTitlesWidget: _dayLabel,
-            ),
-          ),
-        ),
-        barTouchData: BarTouchData(
-          enabled: true,
-          touchTooltipData: BarTouchTooltipData(
-            fitInsideVertically: true,
-            fitInsideHorizontally: true,
-            getTooltipItem: (group, groupIndex, rod, rodIndex) {
-              final value = rod.toY;
-              return BarTooltipItem(
-                'Day ${group.x}\n${value >= 0 ? '+' : ''}${value.toStringAsFixed(1)} cm\u00B2/day',
-                GrowthStyle.text(
-                  size: 12,
-                  weight: FontWeight.w600,
-                  color: Colors.white,
-                ),
-              );
-            },
-          ),
-        ),
-        barGroups: bars,
       ),
     );
   }
@@ -3571,4 +3419,23 @@ class _LayerDetailPageState extends State<LayerDetailPage>
       ),
     );
   }
+}
+
+// One line chart on the Trends card: which day value it plots and how.
+class _TrendChart {
+  final String title;
+  final String valueKey; // field of a day entry, e.g. 'canopy_pixels'
+  final Color color;
+  final String unit; // shown after the value in the tooltip
+  final String Function(double value) format;
+  final String emptyText;
+
+  const _TrendChart({
+    required this.title,
+    required this.valueKey,
+    required this.color,
+    required this.unit,
+    required this.format,
+    required this.emptyText,
+  });
 }
