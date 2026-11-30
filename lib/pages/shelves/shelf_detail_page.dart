@@ -16,6 +16,7 @@ import '../notifications/shelf_notifications_page.dart';
 import '../../services/notification_service.dart';
 import 'growth_monitoring_page.dart';
 import 'growth_history_page.dart';
+import 'digital_twin_page.dart';
 import 'quick_actions.dart';
 
 // ─────────────────────────────────────────────────────────────
@@ -620,7 +621,7 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
         break;
 
       case ShelfFunction.simulation:
-        title = 'Simulation';
+        title = 'Digital Twin';
         icon = Icons.science_rounded;
         break;
 
@@ -755,9 +756,10 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
         );
 
       case ShelfFunction.simulation:
-        return _buildComingSoonPage(
-          title: 'Simulation',
-          icon: Icons.science_rounded,
+        return DigitalTwinPage(
+          shelf: widget.shelf,
+          organisation: widget.organisation,
+          embedded: true,
         );
 
       case ShelfFunction.aiAssistant:
@@ -821,47 +823,6 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildComingSoonPage({required String title, required IconData icon}) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 84,
-              height: 84,
-              decoration: BoxDecoration(
-                color: FarmTabTheme.mist,
-                borderRadius: BorderRadius.circular(22),
-              ),
-              child: Icon(icon, size: 38, color: FarmTabTheme.fern),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              title,
-              style: FarmTabTheme.font(
-                size: 19,
-                weight: FontWeight.w700,
-                color: FarmTabTheme.textH,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'This feature will be implemented later.',
-              textAlign: TextAlign.center,
-              style: FarmTabTheme.font(
-                size: 13,
-                weight: FontWeight.w400,
-                color: FarmTabTheme.textM,
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -2499,7 +2460,7 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
                 _buildFunctionTile(
                   bottomSheetContext: bottomSheetContext,
                   icon: Icons.science_rounded,
-                  title: 'Simulation',
+                  title: 'Digital Twin',
                   function: ShelfFunction.simulation,
                 ),
 
