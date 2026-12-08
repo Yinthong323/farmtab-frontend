@@ -90,57 +90,6 @@ class DeviceService {
     return token;
   }
 
-  Future<List<Map<String, dynamic>>> getDevices({
-    required int organisationId,
-  }) async {
-    final token = await _getAccessToken();
-
-    final response = await http.get(
-      Uri.parse('$baseUrl/organisations/$organisationId/devices'),
-      headers: {'Authorization': 'Bearer $token'},
-    );
-
-    final data = jsonDecode(response.body);
-
-    if (response.statusCode == 200) {
-      return List<Map<String, dynamic>>.from(data);
-    }
-
-    if (data is Map<String, dynamic> && data['detail'] != null) {
-      throw Exception(data['detail']);
-    }
-
-    throw Exception('Unable to load devices.');
-  }
-
-  Future<Map<String, dynamic>> updateDeviceSerialNumber({
-    required int siteId,
-    required int shelfId,
-    required String deviceSerialNumber,
-  }) async {
-    final token = await _getAccessToken();
-
-    final uri = Uri.parse('$baseUrl/sites/$siteId/shelves/$shelfId/device')
-        .replace(queryParameters: {'device_serial_number': deviceSerialNumber});
-
-    final response = await http.put(
-      uri,
-      headers: {'Authorization': 'Bearer $token'},
-    );
-
-    final data = jsonDecode(response.body);
-
-    if (response.statusCode == 200) {
-      return Map<String, dynamic>.from(data);
-    }
-
-    if (data is Map<String, dynamic> && data['detail'] != null) {
-      throw Exception(data['detail']);
-    }
-
-    throw Exception('Unable to update device.');
-  }
-
   // ------------------------------------------------------------
   // Whether each shelf's device is Online (it has sent a sensor reading in
   // the last few seconds), Offline, or has never sent anything.
@@ -279,5 +228,94 @@ class DeviceService {
     if (response.statusCode != 200) {
       throw Exception(_detail(response, 'Unable to move the camera.'));
     }
+  }
+
+  // ============================================================
+  // SENSORS (serial "S-" + MAC, one per shelf)
+  // ============================================================
+
+  // Every sensor of the organisation, with its site and shelf.
+  // Unassigned sensors (their shelf was deleted) have shelf and site null.
+  Future<List<Map<String, dynamic>>> getSensors({
+    required int organisationId,
+  }) async {
+    final token = await _getAccessToken();
+
+    final response = await http.get(
+      Uri.parse('$baseUrl/organisations/$organisationId/sensors'),
+      headers: {'Authorization': 'Bearer $token'},
+    );
+
+    if (response.statusCode != 200) {
+      throw Exception(_detail(response, 'Unable to load sensors.'));
+    }
+
+    final data = jsonDecode(utf8.decode(response.bodyBytes)) as List<dynamic>;
+
+    return data
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList();
+  }
+
+  // Register a sensor on a shelf (Admin only).
+  // The password is sent once and never returned by the server.
+  Future<Map<String, dynamic>> registerSensor({
+    required int siteId,
+    required String serialNumber,
+    String? name,
+    required String password,
+    required int shelfId,
+  }) async {
+    final token = await _getAccessToken();
+
+    final response = await http.post(
+      Uri.parse('$baseUrl/sites/$siteId/sensors'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'serial_number': serialNumber,
+        'name': (name == null || name.trim().isEmpty) ? null : name.trim(),
+        'password': password,
+        'shelf_id': shelfId,
+      }),
+    );
+
+    if (response.statusCode != 200) {
+      throw Exception(_detail(response, 'Unable to register the sensor.'));
+    }
+
+    final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map;
+
+    return Map<String, dynamic>.from(data['device'] as Map);
+  }
+
+  // Move a sensor to a shelf of [siteId] (Admin only). Open alerts on the
+  // shelf it leaves are resolved by the server.
+  // Returns the sensor as it is now.
+  Future<Map<String, dynamic>> reassignSensor({
+    required int siteId,
+    required int deviceId,
+    required int shelfId,
+  }) async {
+    final token = await _getAccessToken();
+
+    final response = await http.put(
+      Uri.parse('$baseUrl/sites/$siteId/sensors/$deviceId/shelf'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'shelf_id': shelfId}),
+    );
+
+    if (response.statusCode != 200) {
+      throw Exception(_detail(response, 'Unable to move the sensor.'));
+    }
+
+    final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map;
+
+    return Map<String, dynamic>.from(data);
   }
 }

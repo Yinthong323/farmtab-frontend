@@ -30,7 +30,6 @@ class _EditShelfPageState extends State<EditShelfPage>
   late TextEditingController _nameController;
   late TextEditingController _descriptionController;
   late TextEditingController _cropTypeController;
-  late TextEditingController _deviceSerialController;
 
   // Sensor threshold controllers
   late TextEditingController _phMinController;
@@ -70,10 +69,6 @@ class _EditShelfPageState extends State<EditShelfPage>
 
     _cropTypeController = TextEditingController(
       text: widget.shelf['crop_type'] ?? '',
-    );
-
-    _deviceSerialController = TextEditingController(
-      text: widget.shelf['device_serial_number'] ?? '',
     );
 
     // =========================================================
@@ -120,7 +115,6 @@ class _EditShelfPageState extends State<EditShelfPage>
     _nameController.dispose();
     _descriptionController.dispose();
     _cropTypeController.dispose();
-    _deviceSerialController.dispose();
 
     _phMinController.dispose();
     _phMaxController.dispose();
@@ -161,7 +155,6 @@ class _EditShelfPageState extends State<EditShelfPage>
     final name = _nameController.text.trim();
     final description = _descriptionController.text.trim();
     final cropType = _cropTypeController.text.trim();
-    final deviceSerial = _deviceSerialController.text.trim();
 
     if (name.isEmpty) {
       _showMessage('Shelf name is required.');
@@ -170,11 +163,6 @@ class _EditShelfPageState extends State<EditShelfPage>
 
     if (cropType.isEmpty) {
       _showMessage('Crop type is required.');
-      return;
-    }
-
-    if (deviceSerial.isEmpty) {
-      _showMessage('Device serial number is required.');
       return;
     }
 
@@ -189,7 +177,6 @@ class _EditShelfPageState extends State<EditShelfPage>
         name: name,
         description: description.isEmpty ? null : description,
         cropType: cropType,
-        deviceSerialNumber: deviceSerial,
         imagePath: _selectedImage?.path,
       );
 
@@ -215,10 +202,6 @@ class _EditShelfPageState extends State<EditShelfPage>
 
       if (result['crop_type'] != null) {
         widget.shelf['crop_type'] = result['crop_type'];
-      }
-
-      if (result['device_serial_number'] != null) {
-        widget.shelf['device_serial_number'] = result['device_serial_number'];
       }
 
       if (result['image'] != null) {
@@ -523,19 +506,6 @@ class _EditShelfPageState extends State<EditShelfPage>
             controller: _cropTypeController,
             decoration: const InputDecoration(
               labelText: 'Crop Type *',
-              border: OutlineInputBorder(),
-            ),
-          ),
-
-          const SizedBox(height: 16),
-
-          // ==================================================
-          // Device Serial Number
-          // ==================================================
-          TextField(
-            controller: _deviceSerialController,
-            decoration: const InputDecoration(
-              labelText: 'Device Serial Number *',
               border: OutlineInputBorder(),
             ),
           ),

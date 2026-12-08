@@ -11,9 +11,8 @@ import 'devices_page.dart' show FarmTabTheme;
 // REGISTER DEVICE (Admin only)
 // The serial decides the form:
 //   C-...  camera: name, password, site, shelf, layer
-//   S-...  sensor: not available yet
-//   other  sensor controllers keep using Add Shelf / Change Device
-// Returns the registered camera, or null.
+//   S-...  sensor: name, password, site, shelf
+// Returns the registered device (camera or sensor), or null.
 // The password is only sent once and is never shown again.
 // ─────────────────────────────────────────────────────────────
 
@@ -37,6 +36,7 @@ class RegisterDevicePage extends StatefulWidget {
 
 class _RegisterDevicePageState extends State<RegisterDevicePage> {
   static final RegExp _cameraSerial = RegExp(r'^C-[0-9A-F]{12}$');
+  static final RegExp _sensorSerial = RegExp(r'^S-[0-9A-F]{12}$');
   static const int _passwordMin = 8;
   static const int _passwordMax = 128;
 
@@ -92,6 +92,12 @@ class _RegisterDevicePageState extends State<RegisterDevicePage> {
     if (serial.startsWith('S-')) return _SerialKind.sensor;
     return _SerialKind.other;
   }
+
+  // Shelves that already have an active sensor (from the shelf list)
+  Set<int> get _takenShelves => {
+    for (final shelf in _shelves)
+      if (shelf['sensor'] is Map && shelf['id'] is int) shelf['id'] as int,
+  };
 
   // Layers that already have an active camera
   Set<int> get _takenLayers => {
@@ -198,6 +204,8 @@ class _RegisterDevicePageState extends State<RegisterDevicePage> {
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
+    if (_kind == _SerialKind.sensor) return _submitSensor();
+
     if (_siteId == null || _shelfId == null || _layerId == null) {
       setState(() => _error = 'Choose the site, shelf and layer.');
       return;
@@ -228,6 +236,43 @@ class _RegisterDevicePageState extends State<RegisterDevicePage> {
       if (!mounted) return;
 
       // e.g. 409: serial already registered / layer already has a camera
+      setState(() {
+        _saving = false;
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  Future<void> _submitSensor() async {
+    if (_siteId == null || _shelfId == null) {
+      setState(() => _error = 'Choose the site and shelf.');
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      final device = await _deviceService.registerSensor(
+        siteId: _siteId!,
+        serialNumber: _serial,
+        name: _nameController.text,
+        password: _passwordController.text,
+        shelfId: _shelfId!,
+      );
+
+      // The password is never kept or shown after saving
+      _passwordController.clear();
+      _confirmController.clear();
+
+      if (!mounted) return;
+      Navigator.of(context).pop(device);
+    } catch (e) {
+      if (!mounted) return;
+
+      // e.g. 409: serial already registered / shelf already has a sensor
       setState(() {
         _saving = false;
         _error = e.toString().replaceFirst('Exception: ', '');
@@ -276,19 +321,27 @@ class _RegisterDevicePageState extends State<RegisterDevicePage> {
                   textCapitalization: TextCapitalization.characters,
                   decoration: registerInputDecoration(
                     'Serial number',
-                    hint: 'C-AABBCCDDEEFF',
+                    hint: 'C-AABBCCDDEEFF or S-AABBCCDDEEFF',
                   ),
                   validator: (_) {
-                    if (_kind != _SerialKind.camera) return null;
-                    return _cameraSerial.hasMatch(_serial)
-                        ? null
-                        : 'C- followed by the 12 characters of the Wi-Fi MAC address';
+                    if (_kind == _SerialKind.camera) {
+                      return _cameraSerial.hasMatch(_serial)
+                          ? null
+                          : 'C- followed by the 12 characters of the Wi-Fi MAC address';
+                    }
+                    if (_kind == _SerialKind.sensor) {
+                      return _sensorSerial.hasMatch(_serial)
+                          ? null
+                          : 'S- followed by the 12 characters of the MAC address';
+                    }
+                    return null;
                   },
                 ),
                 const SizedBox(height: 6),
                 Text(
                   'Cameras: C- and the Pi\'s Wi-Fi MAC address without colons. '
-                  'Run show_serial.sh on the Pi to see it.',
+                  'Run show_serial.sh on the Pi to see it. '
+                  'Sensors: S- and the sensor box\'s MAC address without colons.',
                   style: _hintStyle,
                 ),
                 const SizedBox(height: 18),
@@ -314,12 +367,12 @@ class _RegisterDevicePageState extends State<RegisterDevicePage> {
         return const [];
 
       case _SerialKind.sensor:
-        return [_notice('Sensor registration will be added later.')];
+        return _buildSensorForm();
 
       case _SerialKind.other:
         return [
           _notice(
-            'Sensor controllers are set in Add Shelf or Change Device.',
+            'A serial starts with C- (camera) or S- (sensor).',
           ),
         ];
 
@@ -362,74 +415,13 @@ class _RegisterDevicePageState extends State<RegisterDevicePage> {
     final taken = _takenLayers;
 
     return [
-      TextFormField(
-        controller: _nameController,
-        enabled: !_saving,
-        maxLength: 100,
-        decoration: registerInputDecoration(
-          'Name (optional)',
-          hint: 'e.g. Camera level 1 left',
-        ).copyWith(counterText: ''),
+      ..._credentialFields(
+        nameHint: 'e.g. Camera level 1 left',
+        passwordHint:
+            'Put the same password in the Pi\'s farmtab_device.conf. '
+            'It is not shown again after saving.',
       ),
-      const SizedBox(height: 14),
-      TextFormField(
-        controller: _passwordController,
-        enabled: !_saving,
-        obscureText: true,
-        autocorrect: false,
-        enableSuggestions: false,
-        decoration: registerInputDecoration('Password'),
-        validator: (value) {
-          final length = value?.length ?? 0;
-          if (length < _passwordMin) {
-            return 'At least $_passwordMin characters';
-          }
-          if (length > _passwordMax) {
-            return 'At most $_passwordMax characters';
-          }
-          return null;
-        },
-      ),
-      const SizedBox(height: 14),
-      TextFormField(
-        controller: _confirmController,
-        enabled: !_saving,
-        obscureText: true,
-        autocorrect: false,
-        enableSuggestions: false,
-        decoration: registerInputDecoration('Confirm password'),
-        validator: (value) => value == _passwordController.text
-            ? null
-            : 'The passwords do not match',
-      ),
-      const SizedBox(height: 6),
-      Text(
-        'Put the same password in the Pi\'s farmtab_device.conf. '
-        'It is not shown again after saving.',
-        style: _hintStyle,
-      ),
-      const SizedBox(height: 18),
-      if (_loadingSites)
-        const LinearProgressIndicator(color: FarmTabTheme.grove)
-      else
-        DropdownButtonFormField<int>(
-          key: ValueKey('site-$_siteId-${_sites.length}'),
-          initialValue: _siteId,
-          isExpanded: true,
-          decoration: registerInputDecoration('Site'),
-          items: [
-            for (final site in _sites)
-              DropdownMenuItem(
-                value: site['id'] as int,
-                child: Text(site['name']?.toString() ?? 'Site ${site['id']}'),
-              ),
-          ],
-          onChanged: _saving
-              ? null
-              : (value) {
-                  if (value != null) _selectSite(value);
-                },
-        ),
+      ..._siteField(),
       const SizedBox(height: 14),
       if (_loadingShelves)
         const LinearProgressIndicator(color: FarmTabTheme.grove)
@@ -490,6 +482,134 @@ class _RegisterDevicePageState extends State<RegisterDevicePage> {
           style: _hintStyle,
         ),
       ],
+      ..._errorAndSubmit('Register Camera'),
+    ];
+  }
+
+  List<Widget> _buildSensorForm() {
+    final taken = _takenShelves;
+
+    return [
+      ..._credentialFields(
+        nameHint: 'e.g. Shelf B sensor',
+        passwordHint:
+            'Keep this password for the sensor box\'s settings. '
+            'It is not shown again after saving.',
+      ),
+      ..._siteField(),
+      const SizedBox(height: 14),
+      if (_loadingShelves)
+        const LinearProgressIndicator(color: FarmTabTheme.grove)
+      else
+        DropdownButtonFormField<int>(
+          key: ValueKey('sensor-shelf-$_siteId-$_shelfId-${_shelves.length}'),
+          initialValue: _shelfId,
+          isExpanded: true,
+          decoration: registerInputDecoration('Shelf'),
+          items: [
+            for (final shelf in _shelves)
+              DropdownMenuItem(
+                value: shelf['id'] as int,
+                enabled: !taken.contains(shelf['id']),
+                child: Text(
+                  '${shelf['name'] ?? 'Shelf ${shelf['id']}'}'
+                  '${taken.contains(shelf['id']) ? '  (has a sensor)' : ''}',
+                  style: TextStyle(
+                    color: taken.contains(shelf['id'])
+                        ? FarmTabTheme.textM
+                        : FarmTabTheme.textH,
+                  ),
+                ),
+              ),
+          ],
+          onChanged: (_saving || _siteId == null)
+              ? null
+              : (value) => setState(() => _shelfId = value),
+        ),
+      ..._errorAndSubmit('Register Sensor'),
+    ];
+  }
+
+  // Name, password and confirm password (cameras and sensors)
+  List<Widget> _credentialFields({
+    required String nameHint,
+    required String passwordHint,
+  }) {
+    return [
+      TextFormField(
+        controller: _nameController,
+        enabled: !_saving,
+        maxLength: 100,
+        decoration: registerInputDecoration(
+          'Name (optional)',
+          hint: nameHint,
+        ).copyWith(counterText: ''),
+      ),
+      const SizedBox(height: 14),
+      TextFormField(
+        controller: _passwordController,
+        enabled: !_saving,
+        obscureText: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        decoration: registerInputDecoration('Password'),
+        validator: (value) {
+          final length = value?.length ?? 0;
+          if (length < _passwordMin) {
+            return 'At least $_passwordMin characters';
+          }
+          if (length > _passwordMax) {
+            return 'At most $_passwordMax characters';
+          }
+          return null;
+        },
+      ),
+      const SizedBox(height: 14),
+      TextFormField(
+        controller: _confirmController,
+        enabled: !_saving,
+        obscureText: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        decoration: registerInputDecoration('Confirm password'),
+        validator: (value) => value == _passwordController.text
+            ? null
+            : 'The passwords do not match',
+      ),
+      const SizedBox(height: 6),
+      Text(passwordHint, style: _hintStyle),
+    ];
+  }
+
+  List<Widget> _siteField() {
+    return [
+      const SizedBox(height: 18),
+      if (_loadingSites)
+        const LinearProgressIndicator(color: FarmTabTheme.grove)
+      else
+        DropdownButtonFormField<int>(
+          key: ValueKey('site-$_siteId-${_sites.length}'),
+          initialValue: _siteId,
+          isExpanded: true,
+          decoration: registerInputDecoration('Site'),
+          items: [
+            for (final site in _sites)
+              DropdownMenuItem(
+                value: site['id'] as int,
+                child: Text(site['name']?.toString() ?? 'Site ${site['id']}'),
+              ),
+          ],
+          onChanged: _saving
+              ? null
+              : (value) {
+                  if (value != null) _selectSite(value);
+                },
+        ),
+    ];
+  }
+
+  List<Widget> _errorAndSubmit(String label) {
+    return [
       if (_error != null) ...[
         const SizedBox(height: 14),
         Text(
@@ -517,7 +637,7 @@ class _RegisterDevicePageState extends State<RegisterDevicePage> {
                   ),
                 )
               : Text(
-                  'Register Camera',
+                  label,
                   style: FarmTabTheme.font(
                     size: 14,
                     weight: FontWeight.w700,

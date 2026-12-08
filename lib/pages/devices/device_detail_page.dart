@@ -537,7 +537,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'camera_devices.dart' show cameraLastSeen;
 import 'device_status.dart';
+import 'sensor_devices.dart'
+    show showReassignSensorDialog, sensorShelfId, sensorTitle;
 import '../../services/device_service.dart';
 
 // ─────────────────────────────────────────────────────────────
@@ -632,9 +635,9 @@ class DeviceDetailPage extends StatefulWidget {
 class _DeviceDetailPageState extends State<DeviceDetailPage> {
   final DeviceService _deviceService = DeviceService();
 
-  late String _deviceSerialNumber;
-
-  bool _isUpdating = false;
+  // The sensor (GET /organisations/{id}/sensors shape). Replaced with the
+  // server's answer after Reassign.
+  late Map<String, dynamic> _device;
 
   // The live connection status, refreshed every few seconds
   late DeviceStatus _status;
@@ -645,8 +648,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
   void initState() {
     super.initState();
 
-    _deviceSerialNumber =
-        widget.device['device_serial_number']?.toString() ?? '';
+    _device = Map<String, dynamic>.from(widget.device);
 
     _status = widget.initialStatus ?? DeviceStatus.unknown;
 
@@ -668,13 +670,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
     return widget.organisation['role'] == 'ADMIN';
   }
 
-  int? get _shelfId {
-    final value = widget.device['shelf_id'];
-
-    if (value is int) return value;
-
-    return int.tryParse('$value');
-  }
+  int? get _shelfId => sensorShelfId(_device);
 
   Future<void> _loadStatus() async {
     final shelfId = _shelfId;
@@ -701,156 +697,54 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
     }
   }
 
-  Future<void> _editDevice() async {
-    final controller = TextEditingController(text: _deviceSerialNumber);
-
-    final newSerialNumber = await showDialog<String>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: FarmTabTheme.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          title: Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: FarmTabTheme.mist,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                alignment: Alignment.center,
-                child: const Icon(
-                  Icons.edit_rounded,
-                  size: 17,
-                  color: FarmTabTheme.grove,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                'Edit Device',
-                style: FarmTabTheme.font(
-                  size: 16.5,
-                  weight: FontWeight.w700,
-                  color: FarmTabTheme.textH,
-                ),
-              ),
-            ],
-          ),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            style: FarmTabTheme.font(
-              size: 14,
-              weight: FontWeight.w500,
-              color: FarmTabTheme.textH,
-            ),
-            decoration: FarmTabTheme.fieldDecoration(
-              'Device Serial Number',
-              hint: 'Enter device serial number',
-            ),
-            textInputAction: TextInputAction.done,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.pop(context);
-              },
-              child: Text(
-                'Cancel',
-                style: FarmTabTheme.font(
-                  size: 13.5,
-                  weight: FontWeight.w600,
-                  color: FarmTabTheme.textM,
-                ),
-              ),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: FarmTabTheme.grove,
-                foregroundColor: FarmTabTheme.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              onPressed: () {
-                final value = controller.text.trim();
-
-                if (value.isEmpty) {
-                  return;
-                }
-
-                Navigator.pop(context, value);
-              },
-              child: Text(
-                'Save',
-                style: FarmTabTheme.font(
-                  size: 13.5,
-                  weight: FontWeight.w600,
-                  color: FarmTabTheme.white,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+  // Move the sensor to another shelf (Admin). Replaces the old
+  // "Change Device" serial dialog.
+  Future<void> _reassign() async {
+    final result = await showReassignSensorDialog(
+      context,
+      sensor: _device,
+      organisation: widget.organisation,
     );
 
-    controller.dispose();
+    if (result == null || !mounted) return;
 
-    if (newSerialNumber == null ||
-        newSerialNumber.trim().isEmpty ||
-        newSerialNumber.trim() == _deviceSerialNumber) {
-      return;
-    }
+    final moved = result['device'];
 
-    await _saveDevice(newSerialNumber.trim());
-  }
-
-  Future<void> _saveDevice(String newSerialNumber) async {
-    setState(() {
-      _isUpdating = true;
-    });
-
-    try {
-      await _deviceService.updateDeviceSerialNumber(
-        siteId: widget.device['site_id'],
-        shelfId: widget.device['shelf_id'],
-        deviceSerialNumber: newSerialNumber,
-      );
-
-      if (!mounted) return;
-
+    if (moved is Map) {
       setState(() {
-        _deviceSerialNumber = newSerialNumber;
+        _device = Map<String, dynamic>.from(moved);
+        _status = DeviceStatus.unknown;
       });
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Device updated successfully.')),
-      );
-    } catch (e) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Unable to update device: $e')));
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isUpdating = false;
-        });
-      }
+      _loadStatus();
     }
+
+    final resolved = (result['resolved_alerts'] as num?)?.toInt() ?? 0;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          resolved > 0
+              ? 'Sensor moved. $resolved open '
+                    '${resolved == 1 ? 'alert' : 'alerts'} on the old shelf resolved.'
+              : '${result['message'] ?? 'Sensor moved.'}',
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final siteName = widget.device['site_name']?.toString() ?? 'Unknown Site';
+    final site = _device['site'] as Map?;
+    final shelf = _device['shelf'] as Map?;
+    final unassigned = shelf == null;
 
-    final shelfName =
-        widget.device['shelf_name']?.toString() ?? 'Unknown Shelf';
+    final siteName = site?['name']?.toString() ?? 'Unassigned';
+    final shelfName = unassigned
+        ? 'Unassigned'
+        : (shelf['name']?.toString() ?? 'Shelf ${shelf['id']}');
+
+    final serial = _device['serial_number']?.toString() ?? '';
 
     return Scaffold(
       backgroundColor: FarmTabTheme.white,
@@ -864,9 +758,16 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
 
             const SizedBox(height: 12),
 
-            _buildConnectionStatusCard(),
+            if (unassigned)
+              _buildInfoCard(
+                icon: Icons.link_off_rounded,
+                title: 'Not on a shelf',
+                value: 'Its readings are ignored until it is reassigned.',
+              )
+            else
+              _buildConnectionStatusCard(),
 
-            if (_hasLatestReading) ...[
+            if (!unassigned && _hasLatestReading) ...[
               const SizedBox(height: 22),
 
               _sectionLabel('Latest Sensor Reading'),
@@ -883,11 +784,17 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
             const SizedBox(height: 12),
 
             _buildInfoCard(
+              icon: Icons.sensors_rounded,
+              title: 'Name',
+              value: sensorTitle(_device),
+            ),
+
+            const SizedBox(height: 10),
+
+            _buildInfoCard(
               icon: Icons.qr_code_rounded,
               title: 'Serial Number',
-              value: _deviceSerialNumber.isEmpty
-                  ? 'Unknown'
-                  : _deviceSerialNumber,
+              value: serial.isEmpty ? 'Unknown' : serial,
             ),
 
             const SizedBox(height: 10),
@@ -904,6 +811,22 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
               icon: Icons.view_module_rounded,
               title: 'Shelf',
               value: shelfName,
+            ),
+
+            const SizedBox(height: 10),
+
+            _buildInfoCard(
+              icon: Icons.schedule_rounded,
+              title: 'Last Seen',
+              value: cameraLastSeen(_device['last_seen_at']),
+            ),
+
+            const SizedBox(height: 10),
+
+            _buildInfoCard(
+              icon: Icons.lock_outline_rounded,
+              title: 'Password',
+              value: _device['has_password'] == true ? 'Set' : 'No password set',
             ),
 
             const SizedBox(height: 28),
@@ -931,38 +854,29 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                   borderRadius: BorderRadius.circular(12),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(12),
-                    onTap: _isUpdating ? null : _editDevice,
+                    onTap: _reassign,
                     child: SizedBox(
                       height: 52,
                       child: Center(
-                        child: _isUpdating
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: FarmTabTheme.white,
-                                ),
-                              )
-                            : Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.edit_rounded,
-                                    size: 18,
-                                    color: FarmTabTheme.white,
-                                  ),
-                                  const SizedBox(width: 9),
-                                  Text(
-                                    'Change Device',
-                                    style: FarmTabTheme.font(
-                                      size: 14.5,
-                                      weight: FontWeight.w600,
-                                      color: FarmTabTheme.white,
-                                    ),
-                                  ),
-                                ],
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.swap_horiz_rounded,
+                              size: 18,
+                              color: FarmTabTheme.white,
+                            ),
+                            const SizedBox(width: 9),
+                            Text(
+                              'Reassign',
+                              style: FarmTabTheme.font(
+                                size: 14.5,
+                                weight: FontWeight.w600,
+                                color: FarmTabTheme.white,
                               ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

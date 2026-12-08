@@ -672,6 +672,7 @@ import 'camera_devices.dart';
 import 'device_detail_page.dart';
 import 'device_status.dart';
 import 'register_device_page.dart';
+import 'sensor_devices.dart';
 import '../../services/device_service.dart';
 
 // ─────────────────────────────────────────────────────────────
@@ -721,13 +722,18 @@ class FarmTabTheme {
 }
 
 class DevicesPage extends StatefulWidget {
-  final Map<String, dynamic> user;
+  final Map<String, dynamic>? user;
   final Map<String, dynamic> organisation;
+
+  // True when opened on top of another page (e.g. from a shelf's
+  // Device Management tab) rather than as the home tab
+  final bool showBackButton;
 
   const DevicesPage({
     super.key,
-    required this.user,
+    this.user,
     required this.organisation,
+    this.showBackButton = false,
   });
 
   @override
@@ -737,7 +743,8 @@ class DevicesPage extends StatefulWidget {
 class _DevicesPageState extends State<DevicesPage> {
   final DeviceService _deviceService = DeviceService();
 
-  List<Map<String, dynamic>> _devices = [];
+  // Registered sensors (serial S-...), including unassigned ones
+  List<Map<String, dynamic>> _sensors = [];
 
   bool _isLoading = true;
   String? _errorMessage;
@@ -775,21 +782,21 @@ class _DevicesPageState extends State<DevicesPage> {
     }).toList();
   }
 
-  List<Map<String, dynamic>> get _filteredDevices {
-    if (_searchQuery.trim().isEmpty) return _devices;
+  List<Map<String, dynamic>> get _filteredSensors {
+    if (_searchQuery.trim().isEmpty) return _sensors;
 
     final query = _searchQuery.trim().toLowerCase();
 
-    return _devices.where((device) {
-      final serial = (device['device_serial_number'] ?? '')
-          .toString()
-          .toLowerCase();
-      final siteName = (device['site_name'] ?? '').toString().toLowerCase();
-      final shelfName = (device['shelf_name'] ?? '').toString().toLowerCase();
+    return _sensors.where((sensor) {
+      final text = [
+        sensor['serial_number'],
+        sensor['name'],
+        (sensor['site'] as Map?)?['name'],
+        (sensor['shelf'] as Map?)?['name'],
+        if (sensor['shelf'] == null) 'unassigned',
+      ].whereType<Object>().join(' ').toLowerCase();
 
-      return serial.contains(query) ||
-          siteName.contains(query) ||
-          shelfName.contains(query);
+      return text.contains(query);
     }).toList();
   }
 
@@ -821,7 +828,7 @@ class _DevicesPageState extends State<DevicesPage> {
 
       final organisationId = widget.organisation['id'];
 
-      final devices = await _deviceService.getDevices(
+      final sensors = await _deviceService.getSensors(
         organisationId: organisationId,
       );
 
@@ -842,7 +849,7 @@ class _DevicesPageState extends State<DevicesPage> {
       if (!mounted) return;
 
       setState(() {
-        _devices = devices;
+        _sensors = sensors;
         _cameras = cameras;
         _camerasError = camerasError;
         _isLoading = false;
@@ -863,10 +870,7 @@ class _DevicesPageState extends State<DevicesPage> {
   // Asks the server which devices are sending readings right now
   // ------------------------------------------------------------
   Future<void> _loadStatuses() async {
-    final shelfIds = _devices
-        .map((device) => device['shelf_id'])
-        .whereType<int>()
-        .toList();
+    final shelfIds = _sensors.map(sensorShelfId).whereType<int>().toList();
 
     if (shelfIds.isEmpty) return;
 
@@ -892,10 +896,10 @@ class _DevicesPageState extends State<DevicesPage> {
     }
   }
 
-  DeviceStatus _statusOf(Map<String, dynamic> device) {
-    final shelfId = device['shelf_id'];
+  DeviceStatus _statusOf(Map<String, dynamic> sensor) {
+    final shelfId = sensorShelfId(sensor);
 
-    if (_statusFailed || shelfId is! int) return DeviceStatus.unknown;
+    if (_statusFailed || shelfId == null) return DeviceStatus.unknown;
 
     return _statuses[shelfId] ?? DeviceStatus.unknown;
   }
@@ -940,10 +944,12 @@ class _DevicesPageState extends State<DevicesPage> {
 
     if (device == null || !mounted) return;
 
+    final kind = device['device_type'] == 'S' ? 'Sensor' : 'Camera';
+
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Camera ${device['serial_number']} registered. '
+          '$kind ${device['serial_number']} registered. '
           'The password is not shown again.',
         ),
       ),
@@ -966,6 +972,48 @@ class _DevicesPageState extends State<DevicesPage> {
     ).showSnackBar(const SnackBar(content: Text('Camera moved.')));
 
     _loadDevices();
+  }
+
+  Future<void> _reassignSensor(Map<String, dynamic> sensor) async {
+    final result = await showReassignSensorDialog(
+      context,
+      sensor: sensor,
+      organisation: widget.organisation,
+    );
+
+    if (result == null || !mounted) return;
+
+    final resolved = (result['resolved_alerts'] as num?)?.toInt() ?? 0;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          resolved > 0
+              ? 'Sensor moved. $resolved open '
+                    '${resolved == 1 ? 'alert' : 'alerts'} on the old shelf resolved.'
+              : '${result['message'] ?? 'Sensor moved.'}',
+        ),
+      ),
+    );
+
+    _loadDevices();
+  }
+
+  Future<void> _openSensor(Map<String, dynamic> sensor) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DeviceDetailPage(
+          device: sensor,
+          organisation: widget.organisation,
+          initialStatus: _statusOf(sensor),
+        ),
+      ),
+    );
+
+    if (!mounted) return;
+
+    await _loadDevices();
   }
 
   // ── CAMERAS SECTION ────────────────────────────────────────
@@ -1072,14 +1120,33 @@ class _DevicesPageState extends State<DevicesPage> {
                 const SizedBox(height: 10),
 
                 // ── Title row
-                Text(
-                  'Connected Devices',
-                  style: FarmTabTheme.font(
-                    size: 19,
-                    weight: FontWeight.w700,
-                    color: FarmTabTheme.white,
-                    letterSpacing: -0.3,
-                  ),
+                Row(
+                  children: [
+                    if (widget.showBackButton) ...[
+                      InkWell(
+                        onTap: () => Navigator.of(context).maybePop(),
+                        borderRadius: BorderRadius.circular(20),
+                        child: const Padding(
+                          padding: EdgeInsets.all(4),
+                          child: Icon(
+                            Icons.arrow_back_ios_new_rounded,
+                            size: 18,
+                            color: FarmTabTheme.white,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Text(
+                      'Connected Devices',
+                      style: FarmTabTheme.font(
+                        size: 19,
+                        weight: FontWeight.w700,
+                        color: FarmTabTheme.white,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                  ],
                 ),
 
                 const SizedBox(height: 14),
@@ -1244,7 +1311,7 @@ class _DevicesPageState extends State<DevicesPage> {
       );
     }
 
-    if (_devices.isEmpty && _cameras.isEmpty && _camerasError == null) {
+    if (_sensors.isEmpty && _cameras.isEmpty && _camerasError == null) {
       return RefreshIndicator(
         color: FarmTabTheme.grove,
         onRefresh: _loadDevices,
@@ -1295,8 +1362,10 @@ class _DevicesPageState extends State<DevicesPage> {
       );
     }
 
-    final onlineCount = _filteredDevices
-        .where((device) => _statusOf(device).isOnline)
+    final sensors = _filteredSensors;
+
+    final onlineCount = sensors
+        .where((sensor) => _statusOf(sensor).isOnline)
         .length;
 
     return RefreshIndicator(
@@ -1311,8 +1380,8 @@ class _DevicesPageState extends State<DevicesPage> {
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
               child: Text(
                 _statusFailed
-                    ? '${_filteredDevices.length} device(s)'
-                    : '${_filteredDevices.length} device(s)  \u00B7  '
+                    ? 'Sensors  \u00B7  ${sensors.length}'
+                    : 'Sensors  \u00B7  ${sensors.length}  \u00B7  '
                           '$onlineCount online',
                 style: FarmTabTheme.font(
                   size: 13,
@@ -1323,9 +1392,23 @@ class _DevicesPageState extends State<DevicesPage> {
             ),
           ),
 
-          if (_filteredDevices.isEmpty && _filteredCameras.isNotEmpty)
-            const SliverToBoxAdapter(child: SizedBox.shrink())
-          else if (_filteredDevices.isEmpty)
+          if (sensors.isEmpty && _filteredCameras.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                child: Text(
+                  _sensors.isEmpty
+                      ? 'No sensors registered yet.'
+                      : 'No matching sensors.',
+                  style: FarmTabTheme.font(
+                    size: 12.5,
+                    weight: FontWeight.w400,
+                    color: FarmTabTheme.textM,
+                  ),
+                ),
+              ),
+            )
+          else if (sensors.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
               child: Center(
@@ -1376,180 +1459,21 @@ class _DevicesPageState extends State<DevicesPage> {
                 delegate: SliverChildBuilderDelegate(
                   (context, index) => Padding(
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: _buildDeviceCard(_filteredDevices[index]),
+                    child: SensorCard(
+                      sensor: sensors[index],
+                      status: _statusOf(sensors[index]),
+                      onTap: () => _openSensor(sensors[index]),
+                      onReassign: _isAdmin
+                          ? () => _reassignSensor(sensors[index])
+                          : null,
+                    ),
                   ),
-                  childCount: _filteredDevices.length,
+                  childCount: sensors.length,
                 ),
               ),
             ),
 
           ..._buildCameraSlivers(),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDeviceCard(Map<String, dynamic> device) {
-    final serialNumber =
-        device['device_serial_number']?.toString() ?? 'Unknown';
-
-    final siteName = device['site_name']?.toString() ?? 'Unknown Site';
-
-    final shelfName = device['shelf_name']?.toString() ?? 'Unknown Shelf';
-
-    final status = _statusOf(device);
-
-    return GestureDetector(
-      onTap: () async {
-        await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => DeviceDetailPage(
-              device: device,
-              organisation: widget.organisation,
-              initialStatus: status,
-            ),
-          ),
-        );
-
-        if (!mounted) return;
-
-        await _loadDevices();
-      },
-      child: Container(
-        decoration: FarmTabTheme.cardDecoration,
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [FarmTabTheme.fern, FarmTabTheme.grove],
-                    ),
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: FarmTabTheme.fern.withOpacity(0.3),
-                        blurRadius: 8,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
-                  ),
-                  alignment: Alignment.center,
-                  child: const Icon(
-                    Icons.devices_rounded,
-                    size: 20,
-                    color: FarmTabTheme.white,
-                  ),
-                ),
-
-                const SizedBox(width: 13),
-
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Connected Device',
-                        style: FarmTabTheme.font(
-                          size: 11.5,
-                          weight: FontWeight.w500,
-                          color: FarmTabTheme.textM,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        serialNumber,
-                        style: FarmTabTheme.font(
-                          size: 16.5,
-                          weight: FontWeight.w700,
-                          color: FarmTabTheme.textH,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // ── Real status: Online when the device is sending readings
-                DeviceStatusBadge(status: status),
-              ],
-            ),
-
-            const SizedBox(height: 14),
-            const Divider(color: FarmTabTheme.border, height: 1),
-            const SizedBox(height: 14),
-
-            Row(
-              children: [
-                Expanded(
-                  child: _buildInfoChip(
-                    icon: Icons.location_city_rounded,
-                    label: siteName,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _buildInfoChip(
-                    icon: Icons.view_module_rounded,
-                    label: shelfName,
-                  ),
-                ),
-              ],
-            ),
-
-            const SizedBox(height: 12),
-
-            // ── When the last sensor reading arrived
-            Row(
-              children: [
-                Icon(Icons.schedule_rounded, size: 14, color: status.color),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    status.shortDescription,
-                    style: FarmTabTheme.font(
-                      size: 12,
-                      weight: FontWeight.w500,
-                      color: FarmTabTheme.textM,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildInfoChip({required IconData icon, required String label}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF7F7F7),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, size: 14, color: FarmTabTheme.grove),
-          const SizedBox(width: 7),
-          Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: FarmTabTheme.font(
-                size: 12.5,
-                weight: FontWeight.w600,
-                color: FarmTabTheme.textH,
-              ),
-            ),
-          ),
         ],
       ),
     );

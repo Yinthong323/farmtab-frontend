@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import '../../services/device_service.dart';
+import '../../services/shelf_service.dart';
+import '../devices/devices_page.dart' show DevicesPage;
 
 // ─────────────────────────────────────────────────────────────
 // FARMTAB DESIGN TOKENS (same system used across the app)
@@ -113,205 +114,58 @@ class DeviceManagementPage extends StatefulWidget {
 }
 
 class _DeviceManagementPageState extends State<DeviceManagementPage> {
-  final DeviceService _deviceService = DeviceService();
-
-  bool _isChangingDevice = false;
+  final ShelfService _shelfService = ShelfService();
 
   bool get _isAdmin => widget.organisation['role'] == 'ADMIN';
 
-  String get _deviceSerialNumber {
-    final serial = widget.shelf['device_serial_number']?.toString().trim();
-
-    if (serial == null || serial.isEmpty) {
-      return 'Not available';
-    }
-
-    return serial;
+  // The shelf's active sensor ({id, serial_number, name, last_seen_at}),
+  // or null. Comes from the devices table via the shelf response.
+  Map<String, dynamic>? get _sensor {
+    final sensor = widget.shelf['sensor'];
+    return sensor is Map ? Map<String, dynamic>.from(sensor) : null;
   }
 
-  Future<void> _showChangeDeviceDialog() async {
-    final controller = TextEditingController(
-      text: widget.shelf['device_serial_number']?.toString() ?? '',
+  String get _sensorSerial {
+    final serial = _sensor?['serial_number']?.toString().trim() ?? '';
+    return serial.isEmpty ? 'No sensor assigned' : serial;
+  }
+
+  String? get _sensorName {
+    final name = _sensor?['name']?.toString().trim() ?? '';
+    return name.isEmpty ? null : name;
+  }
+
+  // Sensors are registered and reassigned on the Connected Devices page.
+  // Replaces the old "Change Device" serial dialog.
+  Future<void> _openDeviceManagement() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DevicesPage(
+          organisation: widget.organisation,
+          showBackButton: true,
+        ),
+      ),
     );
 
-    final newSerialNumber = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) {
-        bool isSaving = false;
-        String? errorMessage;
+    if (!mounted) return;
 
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            Future<void> save() async {
-              final serialNumber = controller.text.trim();
+    // The sensor may have been registered or moved: reload this shelf
+    try {
+      final shelf = await _shelfService.getShelf(
+        siteId: widget.shelf['site_id'] as int,
+        shelfId: widget.shelf['id'] as int,
+      );
 
-              if (serialNumber.isEmpty) {
-                setDialogState(() {
-                  errorMessage = 'Device serial number is required.';
-                });
-                return;
-              }
+      if (!mounted) return;
 
-              setDialogState(() {
-                isSaving = true;
-                errorMessage = null;
-              });
-
-              try {
-                final siteId = widget.shelf['site_id'];
-                final shelfId = widget.shelf['id'];
-
-                await _deviceService.updateDeviceSerialNumber(
-                  siteId: siteId,
-                  shelfId: shelfId,
-                  deviceSerialNumber: serialNumber,
-                );
-
-                if (!context.mounted) return;
-
-                Navigator.pop(dialogContext, serialNumber);
-              } catch (e) {
-                if (!context.mounted) return;
-
-                setDialogState(() {
-                  isSaving = false;
-                  errorMessage = e.toString().replaceFirst('Exception: ', '');
-                });
-              }
-            }
-
-            return AlertDialog(
-              backgroundColor: FarmTabTheme.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-              title: Row(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: FarmTabTheme.mist,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    alignment: Alignment.center,
-                    child: const Icon(
-                      Icons.swap_horiz_rounded,
-                      size: 18,
-                      color: FarmTabTheme.grove,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    'Change Device',
-                    style: FarmTabTheme.font(
-                      size: 16.5,
-                      weight: FontWeight.w700,
-                      color: FarmTabTheme.textH,
-                    ),
-                  ),
-                ],
-              ),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Enter the serial number of the new physical device connected to this shelf.',
-                    style: FarmTabTheme.font(
-                      size: 13,
-                      weight: FontWeight.w400,
-                      color: FarmTabTheme.textB,
-                      height: 1.5,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  TextField(
-                    controller: controller,
-                    enabled: !isSaving,
-                    autofocus: true,
-                    textInputAction: TextInputAction.done,
-                    onSubmitted: (_) {
-                      if (!isSaving) {
-                        save();
-                      }
-                    },
-                    style: FarmTabTheme.font(
-                      size: 14,
-                      weight: FontWeight.w500,
-                      color: FarmTabTheme.textH,
-                    ),
-                    decoration: FarmTabTheme.fieldDecoration(
-                      'Device Serial Number',
-                      hint: 'e.g. FARM-DEVICE-001',
-                    ).copyWith(errorText: errorMessage),
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: isSaving
-                      ? null
-                      : () {
-                          Navigator.pop(dialogContext);
-                        },
-                  child: Text(
-                    'Cancel',
-                    style: FarmTabTheme.font(
-                      size: 13.5,
-                      weight: FontWeight.w600,
-                      color: FarmTabTheme.textM,
-                    ),
-                  ),
-                ),
-                ElevatedButton(
-                  style: FarmTabTheme.primaryButton,
-                  onPressed: isSaving ? null : save,
-                  child: isSaving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: FarmTabTheme.white,
-                          ),
-                        )
-                      : Text(
-                          'Save',
-                          style: FarmTabTheme.font(
-                            size: 13.5,
-                            weight: FontWeight.w600,
-                            color: FarmTabTheme.white,
-                          ),
-                        ),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    controller.dispose();
-
-    if (newSerialNumber == null || !mounted) {
-      return;
+      setState(() {
+        // Update the same shelf map used by ShelfDetailPage.
+        widget.shelf['sensor'] = shelf['sensor'];
+        widget.shelf['device_serial_number'] = shelf['device_serial_number'];
+      });
+    } catch (_) {
+      // Keep showing what we had; the next visit reloads it.
     }
-
-    setState(() {
-      _isChangingDevice = true;
-
-      // Update the same shelf map used by ShelfDetailPage.
-      widget.shelf['device_serial_number'] = newSerialNumber;
-    });
-
-    setState(() {
-      _isChangingDevice = false;
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Device changed successfully.')),
-    );
   }
 
   @override
@@ -427,7 +281,7 @@ class _DeviceManagementPageState extends State<DeviceManagementPage> {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Text(
-                  'Device Serial Number',
+                  'Sensor Serial Number',
                   textAlign: TextAlign.center,
                   style: FarmTabTheme.font(
                     size: 12,
@@ -437,14 +291,28 @@ class _DeviceManagementPageState extends State<DeviceManagementPage> {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  _deviceSerialNumber,
+                  _sensorSerial,
                   textAlign: TextAlign.center,
                   style: FarmTabTheme.font(
                     size: 19,
                     weight: FontWeight.w700,
-                    color: FarmTabTheme.textH,
+                    color: _sensor == null
+                        ? FarmTabTheme.textM
+                        : FarmTabTheme.textH,
                   ),
                 ),
+                if (_sensorName != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    _sensorName!,
+                    textAlign: TextAlign.center,
+                    style: FarmTabTheme.font(
+                      size: 12.5,
+                      weight: FontWeight.w500,
+                      color: FarmTabTheme.textM,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -518,7 +386,7 @@ class _DeviceManagementPageState extends State<DeviceManagementPage> {
           const SizedBox(height: 6),
 
           Text(
-            'Changing the device replaces the physical device currently connected to this shelf.',
+            'Sensors are registered and moved between shelves on the Connected Devices page.',
             style: FarmTabTheme.font(
               size: 13,
               weight: FontWeight.w400,
@@ -532,10 +400,10 @@ class _DeviceManagementPageState extends State<DeviceManagementPage> {
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
-              onPressed: _isChangingDevice ? null : _showChangeDeviceDialog,
-              icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+              onPressed: _openDeviceManagement,
+              icon: const Icon(Icons.devices_other_rounded, size: 18),
               label: Text(
-                'Change Device',
+                'Manage Devices',
                 style: FarmTabTheme.font(
                   size: 14,
                   weight: FontWeight.w600,

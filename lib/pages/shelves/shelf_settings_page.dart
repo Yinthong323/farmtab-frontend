@@ -861,10 +861,7 @@ class _ShelfSettingsPageState extends State<ShelfSettingsPage> {
         description: description.isEmpty ? null : description,
         cropType: cropType,
 
-        // IMPORTANT:
-        // Device serial number is intentionally NOT edited here.
-        deviceSerialNumber: widget.shelf['device_serial_number'] ?? '',
-
+        // The shelf's sensor is managed in Device Management, not here.
         imagePath: _selectedImage?.path,
       );
 

@@ -104,14 +104,9 @@ class _ShelvesPageState extends State<ShelvesPage> {
       final name = (shelf['name'] ?? '').toString().toLowerCase();
       final description = (shelf['description'] ?? '').toString().toLowerCase();
       final cropType = (shelf['crop_type'] ?? '').toString().toLowerCase();
-      final deviceSerial = (shelf['device_serial_number'] ?? '')
-          .toString()
-          .toLowerCase();
-
       return name.contains(query) ||
           description.contains(query) ||
-          cropType.contains(query) ||
-          deviceSerial.contains(query);
+          cropType.contains(query);
     }).toList();
   }
 
@@ -185,7 +180,6 @@ class _ShelvesPageState extends State<ShelvesPage> {
     final nameController = TextEditingController();
     final descriptionController = TextEditingController();
     final cropTypeController = TextEditingController();
-    final deviceSerialController = TextEditingController();
 
     XFile? selectedImage;
     String? validationMessage;
@@ -445,24 +439,6 @@ class _ShelvesPageState extends State<ShelvesPage> {
                                 ),
                               ),
 
-                              const SizedBox(height: 14),
-
-                              // ------------------------------------------------
-                              // DEVICE SERIAL NUMBER
-                              // ------------------------------------------------
-                              TextField(
-                                controller: deviceSerialController,
-                                enabled: !isSaving,
-                                style: FarmTabTheme.font(
-                                  size: 14,
-                                  weight: FontWeight.w400,
-                                  color: FarmTabTheme.textH,
-                                ),
-                                decoration: fieldDecoration(
-                                  'Device Serial Number',
-                                  'e.g. FARM-DEVICE-001',
-                                ),
-                              ),
 
                               const SizedBox(height: 4),
                               if (validationMessage != null) ...[
@@ -567,16 +543,12 @@ class _ShelvesPageState extends State<ShelvesPage> {
                                         final cropType = cropTypeController.text
                                             .trim();
 
-                                        final deviceSerial =
-                                            deviceSerialController.text.trim();
-
                                         // --------------------------------
                                         // VALIDATION
                                         // --------------------------------
 
                                         if (name.isEmpty ||
-                                            cropType.isEmpty ||
-                                            deviceSerial.isEmpty) {
+                                            cropType.isEmpty) {
                                           setDialogState(() {
                                             validationMessage = 'Please fill in all required fields.';
                                           });
@@ -611,7 +583,6 @@ class _ShelvesPageState extends State<ShelvesPage> {
                                                 ? null
                                                 : description,
                                             cropType: cropType,
-                                            deviceSerialNumber: deviceSerial,
                                             imagePath: selectedImage!.path,
                                           );
 

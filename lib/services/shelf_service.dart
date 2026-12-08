@@ -53,7 +53,6 @@ class ShelfService {
     required String name,
     String? description,
     required String cropType,
-    required String deviceSerialNumber,
     required String imagePath,
   }) async {
     final token = await _getAccessToken();
@@ -84,8 +83,6 @@ class ShelfService {
     }
 
     request.fields['crop_type'] = cropType;
-
-    request.fields['device_serial_number'] = deviceSerialNumber;
 
     // ----------------------------------------------------------
     // Image
@@ -191,7 +188,6 @@ class ShelfService {
     required String name,
     String? description,
     required String cropType,
-    required String deviceSerialNumber,
     String? imagePath,
   }) async {
     final token = await _getAccessToken();
@@ -210,7 +206,6 @@ class ShelfService {
     request.fields['name'] = name;
     request.fields['description'] = description ?? '';
     request.fields['crop_type'] = cropType;
-    request.fields['device_serial_number'] = deviceSerialNumber;
 
     // ------------------------------------------------------------
     // Add new shelf image if the admin selected one
