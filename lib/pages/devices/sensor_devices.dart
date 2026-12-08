@@ -12,6 +12,7 @@ import 'devices_page.dart' show FarmTabTheme;
 // SENSORS on the Devices page (serial "S-" + MAC, one per shelf)
 // - SensorCard: name, serial, site / shelf (or Unassigned), last seen
 // - showReassignSensorDialog: move a sensor to another shelf (Admin)
+// - showSensorPasswordDialog: set or change its password (Admin)
 // ─────────────────────────────────────────────────────────────
 
 // The sensor's name, or "Sensor" if it has none
@@ -54,7 +55,6 @@ class SensorCard extends StatelessWidget {
     final shelf = sensor['shelf'] as Map?;
     final unassigned = shelf == null;
     final isActive = sensor['is_active'] != false;
-    final hasPassword = sensor['has_password'] == true;
 
     final serial = sensor['serial_number']?.toString() ?? '';
 
@@ -149,10 +149,6 @@ class SensorCard extends StatelessWidget {
                   ),
                 ],
               ),
-            if (!hasPassword) ...[
-              const SizedBox(height: 10),
-              _chip(Icons.lock_open_rounded, 'No password set'),
-            ],
             const SizedBox(height: 12),
             Row(
               children: [
@@ -537,6 +533,219 @@ class _ReassignSensorDialogState extends State<_ReassignSensorDialog> {
                 )
               : Text(
                   'Move sensor',
+                  style: FarmTabTheme.font(
+                    size: 13.5,
+                    weight: FontWeight.w700,
+                    color: FarmTabTheme.white,
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// SET PASSWORD (Admin only). Same for "set" and "change": the app never
+// knows or shows whether the sensor already has a password.
+// Same rules and messages as the Register Device form.
+// Returns true when the password was saved.
+// ─────────────────────────────────────────────────────────────
+
+const int _passwordMin = 8;
+const int _passwordMax = 128;
+
+Future<bool> showSensorPasswordDialog(
+  BuildContext context, {
+  required Map<String, dynamic> sensor,
+  required Map<String, dynamic> organisation,
+}) async {
+  final saved = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) =>
+        _SensorPasswordDialog(sensor: sensor, organisation: organisation),
+  );
+
+  return saved == true;
+}
+
+class _SensorPasswordDialog extends StatefulWidget {
+  final Map<String, dynamic> sensor;
+  final Map<String, dynamic> organisation;
+
+  const _SensorPasswordDialog({
+    required this.sensor,
+    required this.organisation,
+  });
+
+  @override
+  State<_SensorPasswordDialog> createState() => _SensorPasswordDialogState();
+}
+
+class _SensorPasswordDialogState extends State<_SensorPasswordDialog> {
+  final DeviceService _deviceService = DeviceService();
+
+  final _formKey = GlobalKey<FormState>();
+  final TextEditingController _passwordController = TextEditingController();
+  final TextEditingController _confirmController = TextEditingController();
+
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _passwordController.dispose();
+    _confirmController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      await _deviceService.setSensorPassword(
+        organisationId: widget.organisation['id'] as int,
+        deviceId: widget.sensor['id'] as int,
+        password: _passwordController.text,
+      );
+
+      // The password is never kept or shown after saving
+      _passwordController.clear();
+      _confirmController.clear();
+
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _saving = false;
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final serial = widget.sensor['serial_number']?.toString() ?? '';
+
+    return AlertDialog(
+      backgroundColor: FarmTabTheme.white,
+      surfaceTintColor: FarmTabTheme.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Text(
+        'Set password',
+        style: FarmTabTheme.font(
+          size: 17,
+          weight: FontWeight.w700,
+          color: FarmTabTheme.textH,
+        ),
+      ),
+      content: SizedBox(
+        width: 380,
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${sensorTitle(widget.sensor)} · $serial',
+                style: FarmTabTheme.font(
+                  size: 12.5,
+                  weight: FontWeight.w500,
+                  color: FarmTabTheme.textM,
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _passwordController,
+                enabled: !_saving,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: registerInputDecoration('Password'),
+                validator: (value) {
+                  final length = value?.length ?? 0;
+                  if (length < _passwordMin) {
+                    return 'At least $_passwordMin characters';
+                  }
+                  if (length > _passwordMax) {
+                    return 'At most $_passwordMax characters';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _confirmController,
+                enabled: !_saving,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: registerInputDecoration('Confirm password'),
+                validator: (value) => value == _passwordController.text
+                    ? null
+                    : 'The passwords do not match',
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'This replaces any password the sensor has. Keep it for the '
+                'sensor box\'s settings. It is not shown again after saving.',
+                style: FarmTabTheme.font(
+                  size: 11.5,
+                  weight: FontWeight.w400,
+                  color: FarmTabTheme.textM,
+                  height: 1.4,
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  style: FarmTabTheme.font(
+                    size: 12.5,
+                    weight: FontWeight.w600,
+                    color: FarmTabTheme.alertRed,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          child: Text(
+            'Cancel',
+            style: FarmTabTheme.font(
+              size: 13.5,
+              weight: FontWeight.w600,
+              color: FarmTabTheme.textB,
+            ),
+          ),
+        ),
+        ElevatedButton(
+          onPressed: _saving ? null : _submit,
+          style: registerButtonStyle,
+          child: _saving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: FarmTabTheme.white,
+                  ),
+                )
+              : Text(
+                  'Save password',
                   style: FarmTabTheme.font(
                     size: 13.5,
                     weight: FontWeight.w700,

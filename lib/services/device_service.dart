@@ -318,4 +318,30 @@ class DeviceService {
 
     return Map<String, dynamic>.from(data);
   }
+
+  // Set or change a sensor's password (organisation Admin only).
+  // The same call works whether it had one or not; the password is
+  // sent once and never returned.
+  Future<void> setSensorPassword({
+    required int organisationId,
+    required int deviceId,
+    required String password,
+  }) async {
+    final token = await _getAccessToken();
+
+    final response = await http.put(
+      Uri.parse(
+        '$baseUrl/organisations/$organisationId/sensors/$deviceId/password',
+      ),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'password': password}),
+    );
+
+    if (response.statusCode != 200) {
+      throw Exception(_detail(response, 'Unable to save the password.'));
+    }
+  }
 }

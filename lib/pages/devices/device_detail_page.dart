@@ -540,7 +540,11 @@ import 'package:google_fonts/google_fonts.dart';
 import 'camera_devices.dart' show cameraLastSeen;
 import 'device_status.dart';
 import 'sensor_devices.dart'
-    show showReassignSensorDialog, sensorShelfId, sensorTitle;
+    show
+        showReassignSensorDialog,
+        showSensorPasswordDialog,
+        sensorShelfId,
+        sensorTitle;
 import '../../services/device_service.dart';
 
 // ─────────────────────────────────────────────────────────────
@@ -733,6 +737,22 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
     );
   }
 
+  // Set or change the sensor's password (Admin). The page never shows
+  // whether it has one.
+  Future<void> _setPassword() async {
+    final saved = await showSensorPasswordDialog(
+      context,
+      sensor: _device,
+      organisation: widget.organisation,
+    );
+
+    if (!saved || !mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Password saved.')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final site = _device['site'] as Map?;
@@ -821,13 +841,6 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
               value: cameraLastSeen(_device['last_seen_at']),
             ),
 
-            const SizedBox(height: 10),
-
-            _buildInfoCard(
-              icon: Icons.lock_outline_rounded,
-              title: 'Password',
-              value: _device['has_password'] == true ? 'Set' : 'No password set',
-            ),
 
             const SizedBox(height: 28),
 
@@ -882,6 +895,33 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                   ),
                 ),
               ),
+
+            if (_isAdmin) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: OutlinedButton.icon(
+                  onPressed: _setPassword,
+                  icon: const Icon(Icons.key_rounded, size: 18),
+                  label: Text(
+                    'Set Password',
+                    style: FarmTabTheme.font(
+                      size: 14.5,
+                      weight: FontWeight.w600,
+                      color: FarmTabTheme.grove,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: FarmTabTheme.grove,
+                    side: const BorderSide(color: FarmTabTheme.fern),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
