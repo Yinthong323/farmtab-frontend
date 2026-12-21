@@ -338,6 +338,8 @@ class _GrowthHistoryPageState extends State<GrowthHistoryPage> {
           layer: layer,
           cycleId: cycle['id'] as int,
           readOnly: true,
+          // Only the mask editor may change a past cycle (admins)
+          canEditMasks: widget.organisation['role'] == 'ADMIN',
         ),
       ),
     );

@@ -1651,8 +1651,10 @@ import 'dart:math' as math;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
+import '../../config.dart';
 import '../../services/layer_service.dart';
 import 'growth_style.dart';
+import 'mask_editor_page.dart';
 import 'quick_view_page.dart';
 
 // ─────────────────────────────────────────────────────────────
@@ -1674,12 +1676,18 @@ class LayerDetailPage extends StatefulWidget {
   // Past cycle opened from Growth History: view only, nothing can be changed.
   final bool readOnly;
 
+  // An admin: may open the "Modify Green Mask" developer tool (only in a
+  // build made with --dart-define=ENABLE_MASK_EDITOR=true). Also for a
+  // read-only past cycle, because harvest values come from its photos.
+  final bool canEditMasks;
+
   const LayerDetailPage({
     super.key,
     required this.shelf,
     required this.layer,
     this.cycleId,
     this.readOnly = false,
+    this.canEditMasks = false,
   });
 
   @override
@@ -1746,6 +1754,45 @@ class _LayerDetailPageState extends State<LayerDetailPage>
         _error = e.toString().replaceFirst('Exception: ', '');
       });
     }
+  }
+
+  bool get _canEditMasks => kEnableMaskEditor && widget.canEditMasks;
+
+  // Open the mask editor on this day's photo; Previous / Next move
+  // through the other editable photos of the cycle.
+  Future<void> _openMaskEditor(int imageId) async {
+    final photos = <MaskEditorPhoto>[];
+
+    for (final day in _days) {
+      if (day['editable'] != true || day['image'] == null) continue;
+
+      photos.add(
+        MaskEditorPhoto(
+          layerId: widget.layer['layer_id'] as int,
+          imageId: (day['image'] as Map)['id'] as int,
+          layerCode: (widget.layer['code'] ?? '').toString(),
+          day: day['day'] as int?,
+        ),
+      );
+    }
+
+    final index = photos.indexWhere((p) => p.imageId == imageId);
+    if (index < 0) return;
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => MaskEditorPage(
+          siteId: widget.shelf['site_id'] as int,
+          shelfId: widget.shelf['id'] as int,
+          photos: photos,
+          startIndex: index,
+        ),
+      ),
+    );
+
+    // A saved or reverted edit changes this cycle's figures
+    if (mounted) _load();
   }
 
   // ------------------------------------------------------------
@@ -3231,6 +3278,26 @@ class _LayerDetailPageState extends State<LayerDetailPage>
                     GrowthColors.body,
                     GrowthColors.line,
                   ),
+                if (_canEditMasks) ...[
+                  if (entry['edit_status'] == 'ACTIVE') ...[
+                    const SizedBox(width: 6),
+                    maskTag('EDITED'),
+                  ] else if (entry['edit_status'] == 'DRAFT') ...[
+                    const SizedBox(width: 6),
+                    maskTag('DRAFT'),
+                  ],
+                  if (entry['editable'] == true)
+                    IconButton(
+                      tooltip: 'Modify green mask',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _openMaskEditor(image['id'] as int),
+                      icon: const Icon(
+                        Icons.brush_outlined,
+                        size: 19,
+                        color: GrowthColors.accentStrong,
+                      ),
+                    ),
+                ],
               ],
             ),
           ),

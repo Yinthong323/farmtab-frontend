@@ -2115,10 +2115,12 @@
 
 import 'package:flutter/material.dart';
 
+import '../../config.dart';
 import '../../services/layer_service.dart';
 import 'add_layer_dialog.dart';
 import 'growth_style.dart';
 import 'layer_detail_page.dart';
+import 'mask_photo_list_page.dart';
 import 'shelf_detail_page.dart' show FarmTabTheme;
 
 class GrowthMonitoringPage extends StatefulWidget {
@@ -2209,6 +2211,22 @@ class _GrowthMonitoringPageState extends State<GrowthMonitoringPage> {
     _loadLayers();
   }
 
+  // "Modify Green Mask" developer tool: admins, and only in a build made
+  // with --dart-define=ENABLE_MASK_EDITOR=true
+  bool get _canEditMasks => kEnableMaskEditor && _isAdmin;
+
+  Future<void> _openMaskEditor() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => MaskPhotoListPage(shelf: widget.shelf),
+      ),
+    );
+
+    // Edited masks change the canopy figures on the cards
+    if (mounted) _loadLayers();
+  }
+
   // ============================================================
   // BUILD
   // ============================================================
@@ -2285,6 +2303,31 @@ class _GrowthMonitoringPageState extends State<GrowthMonitoringPage> {
                 size: 13,
                 weight: FontWeight.w700,
                 color: GrowthColors.accentStrong,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+        ],
+        if (_canEditMasks) ...[
+          Tooltip(
+            message: 'Modify Green Mask (developer tool)',
+            child: OutlinedButton.icon(
+              style: GrowthStyle.outlinedButton,
+              onPressed: _openMaskEditor,
+              icon: const Icon(
+                Icons.brush_outlined,
+                size: 18,
+                color: GrowthColors.accentStrong,
+              ),
+              label: Text(
+                MediaQuery.of(context).size.width < 600
+                    ? 'Mask'
+                    : 'Modify Green Mask',
+                style: GrowthStyle.text(
+                  size: 13,
+                  weight: FontWeight.w700,
+                  color: GrowthColors.accentStrong,
+                ),
               ),
             ),
           ),
@@ -2599,7 +2642,11 @@ class _GrowthMonitoringPageState extends State<GrowthMonitoringPage> {
       context,
       MaterialPageRoute(
         builder: (context) =>
-            LayerDetailPage(shelf: widget.shelf, layer: layer),
+            LayerDetailPage(
+              shelf: widget.shelf,
+              layer: layer,
+              canEditMasks: _isAdmin,
+            ),
       ),
     ).then((_) {
       // A harvest or new photo may have happened meanwhile
