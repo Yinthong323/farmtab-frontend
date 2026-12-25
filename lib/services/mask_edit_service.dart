@@ -81,6 +81,21 @@ class MaskEditService {
   }
 
   // ------------------------------------------------------------
+  // The bytes of a photo or mask file ('/uploads/...'), for the editor
+  // ------------------------------------------------------------
+  Future<Uint8List> fetchBytes(String path) async {
+    final response = await http
+        .get(Uri.parse(LayerService.imageUrl(path)))
+        .timeout(const Duration(seconds: 60));
+
+    if (response.statusCode != 200) {
+      throw Exception('Unable to download $path (${response.statusCode}).');
+    }
+
+    return response.bodyBytes;
+  }
+
+  // ------------------------------------------------------------
   // Every editable photo of one shelf: tab 'active' (growing cycles)
   // or 'past' (harvested / aborted). layers -> cycles -> photos.
   // ------------------------------------------------------------
