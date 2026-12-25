@@ -1655,6 +1655,7 @@ import '../../config.dart';
 import '../../services/layer_service.dart';
 import 'growth_style.dart';
 import 'mask_editor_page.dart';
+import 'photo_quality.dart';
 import 'quick_view_page.dart';
 
 // ─────────────────────────────────────────────────────────────
@@ -1816,9 +1817,6 @@ class _LayerDetailPageState extends State<LayerDetailPage>
   // only appear in History and Quick View, marked "After harvest".
   List<Map<String, dynamic>> get _cycleDays =>
       _days.where((d) => d['after_ready_date'] != true).toList();
-
-  List<Map<String, dynamic>> get _measuredDays =>
-      _cycleDays.where((d) => d['canopy_pixels'] != null).toList();
 
   String get _status => _cycle?['status']?.toString() ?? '';
 
@@ -2372,6 +2370,15 @@ class _LayerDetailPageState extends State<LayerDetailPage>
               ],
             ),
           ),
+          // The canopy figures below then come from an earlier day
+          if (isPhotoProblem(latest['photo_quality']))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: photoProblemNote(
+                latest['photo_quality'],
+                detail: 'The canopy figures below do not use this photo.',
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
             child: Row(
@@ -2419,6 +2426,8 @@ class _LayerDetailPageState extends State<LayerDetailPage>
     final growthPct = _num(summary['growth_pct']);
     final latestDay = summary['latest_day'];
     final photoDays = (summary['photo_days'] as num?)?.toInt() ?? 0;
+    final validDays =
+        (summary['valid_photo_days'] as num?)?.toInt() ?? photoDays;
 
     String growthText = '--';
     if (growth != null) {
@@ -2432,9 +2441,10 @@ class _LayerDetailPageState extends State<LayerDetailPage>
     if (growth != null) {
       final pct = growthPct == null
           ? ''
-          : '${growthPct >= 0 ? '+' : ''}${growthPct.toStringAsFixed(1)}% vs previous day';
+          : '${growthPct >= 0 ? '+' : ''}${growthPct.toStringAsFixed(1)}% '
+                '${growthComparedWith(latestDay, summary['growth_from_day'])}';
 
-      growthSub = (photoDays >= 4 && growthAvg != null)
+      growthSub = (validDays >= 4 && growthAvg != null)
           ? '3-day avg ${growthAvg >= 0 ? '+' : ''}${growthAvg.toStringAsFixed(1)}  \u00B7  $pct'
           : pct;
     }
@@ -2597,7 +2607,8 @@ class _LayerDetailPageState extends State<LayerDetailPage>
   List<_TrendChart> get _trendCharts => [
     _TrendChart(
       title: 'Green Pixels',
-      valueKey: 'canopy_pixels',
+      valueKey: 'chart_pixels',
+      rawKey: 'canopy_pixels',
       color: GrowthColors.teal,
       unit: ' px',
       format: _thousands,
@@ -2618,6 +2629,61 @@ class _LayerDetailPageState extends State<LayerDetailPage>
           ),
           const SizedBox(height: 14),
           SizedBox(height: 230, child: _buildLineChart(chart)),
+          _buildChartLegend(chart),
+        ],
+      ),
+    );
+  }
+
+  // The value the chart draws for a day (null = nothing to draw). Days with
+  // a photo problem carry the server's estimate. A server that does not know
+  // photo problems yet only sends the measured value.
+  double? _chartValue(Map<String, dynamic> day, _TrendChart chart) => _num(
+    day.containsKey(chart.valueKey) ? day[chart.valueKey] : day[chart.rawKey],
+  );
+
+  // Explains the dashed line and the gaps; only shown when there are any
+  Widget _buildChartLegend(_TrendChart chart) {
+    final filled = _cycleDays.any((d) => d['is_filled'] == true);
+    final gaps = _cycleDays
+        .where(
+          (d) =>
+              isPhotoProblem(d['photo_quality']) &&
+              _chartValue(d, chart) == null,
+        )
+        .map((d) => 'Day ${d['day']}')
+        .toList();
+
+    if (!filled && gaps.isEmpty) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (filled)
+            Wrap(
+              spacing: 18,
+              runSpacing: 6,
+              children: [
+                chartLegendItem('Measured', chart.color),
+                chartLegendItem(
+                  'Estimated (photo problem)',
+                  chart.color,
+                  dashed: true,
+                ),
+              ],
+            ),
+          if (filled && gaps.isNotEmpty) const SizedBox(height: 6),
+          if (gaps.isNotEmpty)
+            Text(
+              'No value for ${gaps.join(', ')} (photo problem)',
+              style: GrowthStyle.text(
+                size: 11.5,
+                weight: FontWeight.w500,
+                color: GrowthColors.muted,
+              ),
+            ),
         ],
       ),
     );
@@ -2685,20 +2751,52 @@ class _LayerDetailPageState extends State<LayerDetailPage>
 
   Widget _buildLineChart(_TrendChart chart) {
     final lineColor = chart.color;
-    final spots = <FlSpot>[];
+    final spots = <FlSpot>[]; // every point, measured or estimated
+    final filledDays = <double>{}; // x of the estimated points
+    final shownDays = <double>[]; // also days left out: they stay visible gaps
 
-    for (final day in _measuredDays) {
+    for (final day in _cycleDays) {
       final x = _num(day['day']);
-      final y = _num(day[chart.valueKey]);
-      if (x != null && y != null) spots.add(FlSpot(x, y));
+      if (x == null) continue;
+
+      final y = _chartValue(day, chart);
+
+      if (y != null) {
+        spots.add(FlSpot(x, y));
+        if (day['is_filled'] == true) filledDays.add(x);
+      }
+
+      if (y != null || isPhotoProblem(day['photo_quality'])) shownDays.add(x);
     }
 
     if (spots.isEmpty) {
       return _chartEmpty(chart.emptyText);
     }
 
-    final minX = math.max(0.0, spots.first.x - 1);
-    final maxX = spots.last.x + 1;
+    // Measured days: one solid line, broken where days are estimated.
+    // Estimated days: a dashed line from the measured day before to the
+    // measured day after them.
+    final measured = <FlSpot>[];
+    final dashedRuns = <List<FlSpot>>[];
+
+    for (int i = 0; i < spots.length; i++) {
+      final isFilled = filledDays.contains(spots[i].x);
+      final previousFilled = i > 0 && filledDays.contains(spots[i - 1].x);
+
+      if (isFilled) {
+        if (!previousFilled) {
+          dashedRuns.add([if (i > 0) spots[i - 1]]);
+          measured.add(FlSpot.nullSpot);
+        }
+        dashedRuns.last.add(spots[i]);
+      } else {
+        if (previousFilled) dashedRuns.last.add(spots[i]);
+        measured.add(spots[i]);
+      }
+    }
+
+    final minX = math.max(0.0, shownDays.first - 1);
+    final maxX = shownDays.last + 1;
     final maxValue = spots.map((s) => s.y).reduce(math.max);
     final maxY = maxValue <= 0 ? 1.0 : maxValue * 1.18;
     final interval = _dayInterval(minX, maxX);
@@ -2748,8 +2846,15 @@ class _LayerDetailPageState extends State<LayerDetailPage>
             fitInsideHorizontally: true,
             getTooltipItems: (touchedSpots) {
               return touchedSpots.map((spot) {
+                final isFilled = filledDays.contains(spot.x);
+
+                // The ends of a dashed line are measured days, which the
+                // solid line already describes
+                if (spot.barIndex > 0 && !isFilled) return null;
+
                 return LineTooltipItem(
-                  'Day ${spot.x.toInt()}\n${chart.format(spot.y)}${chart.unit}',
+                  'Day ${spot.x.toInt()}\n${chart.format(spot.y)}${chart.unit}'
+                  '${isFilled ? '\nEstimated (photo problem)' : ''}',
                   GrowthStyle.text(
                     size: 12,
                     weight: FontWeight.w600,
@@ -2762,7 +2867,7 @@ class _LayerDetailPageState extends State<LayerDetailPage>
         ),
         lineBarsData: [
           LineChartBarData(
-            spots: spots,
+            spots: measured,
             isCurved: true,
             curveSmoothness: 0.25,
             preventCurveOverShooting: true,
@@ -2791,6 +2896,28 @@ class _LayerDetailPageState extends State<LayerDetailPage>
               ),
             ),
           ),
+          for (final run in dashedRuns)
+            LineChartBarData(
+              spots: run,
+              isCurved: true,
+              curveSmoothness: 0.25,
+              preventCurveOverShooting: true,
+              color: lineColor,
+              barWidth: 2.5,
+              dashArray: [4, 3], // short: the days are close together
+              dotData: FlDotData(
+                show: true,
+                checkToShowDot: (spot, bar) => filledDays.contains(spot.x),
+                getDotPainter: (spot, percent, bar, index) {
+                  return FlDotCirclePainter(
+                    radius: 4,
+                    color: Colors.white,
+                    strokeWidth: 2,
+                    strokeColor: lineColor,
+                  );
+                },
+              ),
+            ),
         ],
       ),
     );
@@ -3337,34 +3464,42 @@ class _LayerDetailPageState extends State<LayerDetailPage>
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            child: Row(
-              children: [
-                // Green pixels on the left, canopy area on the right
-                Expanded(
-                  child: _miniStat(
-                    'Green pixels',
-                    _thousands(entry['canopy_pixels']),
+            // The numbers of a dark or dim photo are not real
+            child: isPhotoProblem(entry['photo_quality'])
+                ? photoProblemNote(
+                    entry['photo_quality'],
+                    detail: 'No canopy value for this day.',
+                  )
+                : Row(
+                    children: [
+                      // Green pixels on the left, canopy area on the right
+                      Expanded(
+                        child: _miniStat(
+                          'Green pixels',
+                          _thousands(entry['canopy_pixels']),
+                        ),
+                      ),
+                      Expanded(
+                        child: _miniStat(
+                          'Canopy area',
+                          cm2 == null
+                              ? '--'
+                              : '${cm2.toStringAsFixed(1)} cm\u00B2',
+                        ),
+                      ),
+                      Expanded(
+                        child: _miniStat(
+                          'Change',
+                          growthPct == null
+                              ? '--'
+                              : '${growthPct >= 0 ? '+' : ''}${growthPct.toStringAsFixed(1)}%',
+                          color: growthPct != null && growthPct < 0
+                              ? GrowthColors.red
+                              : GrowthColors.accentStrong,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                Expanded(
-                  child: _miniStat(
-                    'Canopy area',
-                    cm2 == null ? '--' : '${cm2.toStringAsFixed(1)} cm\u00B2',
-                  ),
-                ),
-                Expanded(
-                  child: _miniStat(
-                    'Change',
-                    growthPct == null
-                        ? '--'
-                        : '${growthPct >= 0 ? '+' : ''}${growthPct.toStringAsFixed(1)}%',
-                    color: growthPct != null && growthPct < 0
-                        ? GrowthColors.red
-                        : GrowthColors.accentStrong,
-                  ),
-                ),
-              ],
-            ),
           ),
         ],
       ),
@@ -3631,7 +3766,8 @@ class _LayerDetailPageState extends State<LayerDetailPage>
 // One line chart on the Trends card: which day value it plots and how.
 class _TrendChart {
   final String title;
-  final String valueKey; // field of a day entry, e.g. 'canopy_pixels'
+  final String valueKey; // field of a day entry, e.g. 'chart_pixels'
+  final String rawKey; // used when the server does not send valueKey
   final Color color;
   final String unit; // shown after the value in the tooltip
   final String Function(double value) format;
@@ -3640,6 +3776,7 @@ class _TrendChart {
   const _TrendChart({
     required this.title,
     required this.valueKey,
+    required this.rawKey,
     required this.color,
     required this.unit,
     required this.format,

@@ -17,6 +17,7 @@ import '../../services/notification_service.dart';
 import 'growth_monitoring_page.dart';
 import 'growth_history_page.dart';
 import 'digital_twin_page.dart';
+import 'photo_quality.dart';
 import 'quick_actions.dart';
 
 // ─────────────────────────────────────────────────────────────
@@ -1981,6 +1982,7 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
     final totalRange = rangeEnd.difference(rangeStart);
 
     final spots = <FlSpot>[];
+    final estimatedX = <double>{}; // x of the estimated EC points
 
     for (final reading in _sensorHistory) {
       final recordedAt = DateTime.tryParse(
@@ -1993,9 +1995,12 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
         continue;
       }
 
-      spots.add(
-        FlSpot(recordedAt.difference(rangeStart).inMilliseconds.toDouble(), value),
-      );
+      final x = recordedAt.difference(rangeStart).inMilliseconds.toDouble();
+      spots.add(FlSpot(x, value));
+
+      if (sensorKey == 'ec' && reading['ec_estimated'] == true) {
+        estimatedX.add(x);
+      }
     }
 
     if (spots.isEmpty) {
@@ -2043,6 +2048,18 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
     final chartWidth = math.max(availableWidth, tickCount * pixelsPerTick);
 
     const lineColor = FarmTabTheme.fern;
+    const estimatedColor = Color(0xFF9AA3A0);
+
+    // Two lines: measured values, and estimated EC (grey, dashed).
+    // Each one is broken where the other one has the point.
+    final measuredSpots = [
+      for (final spot in spots)
+        estimatedX.contains(spot.x) ? FlSpot.nullSpot : spot,
+    ];
+    final estimatedSpots = [
+      for (final spot in spots)
+        estimatedX.contains(spot.x) ? spot : FlSpot.nullSpot,
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2136,6 +2153,23 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
         ),
 
         const SizedBox(height: 10),
+
+        if (estimatedX.isNotEmpty) ...[
+          Wrap(
+            spacing: 18,
+            runSpacing: 6,
+            children: [
+              if (estimatedX.length < spots.length)
+                chartLegendItem('Measured', lineColor),
+              chartLegendItem(
+                'Estimated (no working EC probe)',
+                estimatedColor,
+                dashed: true,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
 
         SizedBox(
           height: 340,
@@ -2279,7 +2313,9 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
 
                           String status = '';
 
-                          if (limits != null) {
+                          if (estimatedX.contains(spot.x)) {
+                            status = '\nEstimated';
+                          } else if (limits != null) {
                             if (spot.y > limits.max) {
                               status = '\nToo high';
                             } else if (spot.y < limits.min) {
@@ -2306,43 +2342,62 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
                   ),
 
                   lineBarsData: [
-                    LineChartBarData(
-                      spots: spots,
-                      isCurved: true,
-                      curveSmoothness: 0.15,
-                      preventCurveOverShooting: true,
-                      color: lineColor,
-                      barWidth: 2.5,
-                      dotData: FlDotData(
-                        // With many readings, dots would only clutter the line
-                        show: spots.length <= 72,
-                        getDotPainter: (spot, percent, bar, index) {
-                          final outside =
-                              limits != null &&
-                              (spot.y < limits.min || spot.y > limits.max);
-
-                          return FlDotCirclePainter(
-                            radius: 3,
-                            color: outside
-                                ? FarmTabTheme.alertRed
-                                : FarmTabTheme.fern,
-                            strokeWidth: 1.5,
-                            strokeColor: FarmTabTheme.white,
-                          );
-                        },
-                      ),
-                      belowBarData: BarAreaData(
-                        show: true,
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            FarmTabTheme.mint.withOpacity(0.30),
-                            FarmTabTheme.mint.withOpacity(0.0),
-                          ],
+                    if (estimatedX.isNotEmpty)
+                      LineChartBarData(
+                        spots: estimatedSpots,
+                        color: estimatedColor,
+                        barWidth: 2.5,
+                        dashArray: [6, 5],
+                        dotData: FlDotData(
+                          show: spots.length <= 72,
+                          getDotPainter: (spot, percent, bar, index) {
+                            return FlDotCirclePainter(
+                              radius: 3,
+                              color: FarmTabTheme.white,
+                              strokeWidth: 1.5,
+                              strokeColor: estimatedColor,
+                            );
+                          },
                         ),
                       ),
-                    ),
+                    if (estimatedX.length < spots.length)
+                      LineChartBarData(
+                        spots: measuredSpots,
+                        isCurved: true,
+                        curveSmoothness: 0.15,
+                        preventCurveOverShooting: true,
+                        color: lineColor,
+                        barWidth: 2.5,
+                        dotData: FlDotData(
+                          // With many readings, dots would only clutter the line
+                          show: spots.length <= 72,
+                          getDotPainter: (spot, percent, bar, index) {
+                            final outside =
+                                limits != null &&
+                                (spot.y < limits.min || spot.y > limits.max);
+
+                            return FlDotCirclePainter(
+                              radius: 3,
+                              color: outside
+                                  ? FarmTabTheme.alertRed
+                                  : FarmTabTheme.fern,
+                              strokeWidth: 1.5,
+                              strokeColor: FarmTabTheme.white,
+                            );
+                          },
+                        ),
+                        belowBarData: BarAreaData(
+                          show: true,
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              FarmTabTheme.mint.withOpacity(0.30),
+                              FarmTabTheme.mint.withOpacity(0.0),
+                            ],
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),

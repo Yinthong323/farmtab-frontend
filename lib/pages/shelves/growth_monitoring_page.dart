@@ -2121,6 +2121,7 @@ import 'add_layer_dialog.dart';
 import 'growth_style.dart';
 import 'layer_detail_page.dart';
 import 'mask_photo_list_page.dart';
+import 'photo_quality.dart';
 import 'shelf_detail_page.dart' show FarmTabTheme;
 
 class GrowthMonitoringPage extends StatefulWidget {
@@ -2575,7 +2576,7 @@ class _GrowthMonitoringPageState extends State<GrowthMonitoringPage> {
               if (image != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                  child: _buildCanopyStats(canopy),
+                  child: _buildCanopyStats(canopy, image['photo_quality']),
                 ),
 
               // ── Footer: capture time
@@ -2890,7 +2891,7 @@ class _GrowthMonitoringPageState extends State<GrowthMonitoringPage> {
   // CANOPY STATS
   // ============================================================
 
-  Widget _buildCanopyStats(Map<String, dynamic>? canopy) {
+  Widget _buildCanopyStats(Map<String, dynamic>? canopy, dynamic quality) {
     final status = canopy?['status']?.toString();
     final pixels = canopy?['pixels'];
     final cm2 = canopy?['cm2'];
@@ -2912,6 +2913,14 @@ class _GrowthMonitoringPageState extends State<GrowthMonitoringPage> {
     }
 
     final cm2Number = cm2 is num ? cm2.toDouble() : double.tryParse('$cm2');
+
+    // A dark or dim photo: its number (often 0) is not a real canopy value
+    if (isPhotoProblem(quality)) {
+      return photoProblemNote(
+        quality,
+        detail: 'No canopy value from this photo.',
+      );
+    }
 
     // Green pixels on the left, canopy area on the right
     return Row(
@@ -3883,6 +3892,7 @@ class _HarvestDialogState extends State<_HarvestDialog> {
   bool _showOverlay = false;
   bool _isSaving = false;
   String? _error;
+  String? _reason; // why a photo cannot be used: 'dark' or 'dim'
 
   final DateTime _today = DateUtils.dateOnly(DateTime.now());
   late DateTime _readyDate = _today;
@@ -3908,6 +3918,7 @@ class _HarvestDialogState extends State<_HarvestDialog> {
   void _applyResult(Map<String, dynamic> result) {
     setState(() {
       _state = result['state']?.toString() ?? 'error';
+      _reason = result['reason']?.toString();
       _image = result['image'] == null
           ? null
           : Map<String, dynamic>.from(result['image'] as Map);
@@ -4343,6 +4354,17 @@ class _HarvestDialogState extends State<_HarvestDialog> {
         );
 
       case 'measure_failed':
+        if (isPhotoProblem(_reason)) {
+          return _message(
+            Icons.lightbulb_outline_rounded,
+            _isPastDate
+                ? "This day's photo is too dark to be the harvest photo. You "
+                      'can harvest without a photo, or choose another day.'
+                : 'The photo is too dark to be the harvest photo. Switch the '
+                      'grow lights on, then press Retake.',
+            color: GrowthColors.amber,
+          );
+        }
         return _message(
           Icons.error_outline_rounded,
           _isPastDate

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../services/layer_service.dart';
 import 'growth_style.dart';
+import 'photo_quality.dart';
 
 // ─────────────────────────────────────────────────────────────
 // QUICK VIEW
@@ -515,31 +516,38 @@ class _QuickViewPageState extends State<QuickViewPage> {
             ],
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _stat(
-                  'Green pixels',
-                  _thousands(entry['canopy_pixels']),
+          // The numbers of a dark or dim photo are not real
+          if (isPhotoProblem(entry['photo_quality']))
+            photoProblemNote(
+              entry['photo_quality'],
+              detail: 'No canopy value for this day.',
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: _stat(
+                    'Green pixels',
+                    _thousands(entry['canopy_pixels']),
+                  ),
                 ),
-              ),
-              Expanded(
-                child: _stat(
-                  'Canopy area',
-                  cm2 == null ? '--' : '${cm2.toStringAsFixed(1)} cm\u00B2',
+                Expanded(
+                  child: _stat(
+                    'Canopy area',
+                    cm2 == null ? '--' : '${cm2.toStringAsFixed(1)} cm\u00B2',
+                  ),
                 ),
-              ),
-              Expanded(
-                child: _stat(
-                  'vs previous day',
-                  growthText,
-                  color: growthPct != null && growthPct < 0
-                      ? GrowthColors.red
-                      : GrowthColors.accentStrong,
+                Expanded(
+                  child: _stat(
+                    growthComparedWith(entry['day'], entry['growth_from_day']),
+                    growthText,
+                    color: growthPct != null && growthPct < 0
+                        ? GrowthColors.red
+                        : GrowthColors.accentStrong,
+                  ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
           if (_count > 1) ...[
             const SizedBox(height: 4),
             SliderTheme(
