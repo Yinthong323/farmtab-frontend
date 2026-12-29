@@ -11,12 +11,14 @@ import 'device_management_page.dart';
 import 'threshold_settings_page.dart';
 import 'shelf_settings_page.dart';
 import 'ai_assistant_page.dart';
+import '../../services/fertilizer_service.dart';
 import '../../services/shelf_service.dart';
 import '../notifications/shelf_notifications_page.dart';
 import '../../services/notification_service.dart';
 import 'growth_monitoring_page.dart';
 import 'growth_history_page.dart';
 import 'digital_twin_page.dart';
+import 'fertilizer_page.dart';
 import 'photo_quality.dart';
 import 'quick_actions.dart';
 
@@ -99,6 +101,7 @@ enum ShelfFunction {
   simulation,
   aiAssistant,
   deviceManagement,
+  fertilizer,
 }
 
 class ShelfDetailPage extends StatefulWidget {
@@ -154,6 +157,9 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
 
   Map<String, dynamic>? _shelfThresholds;
 
+  // Only a shelf with fertilizer pumps shows "Fertilizer" in the menu
+  bool _hasFertilizerPumps = false;
+
   // ------------------------------------------------------------
   // Shelf function navigation
   // ------------------------------------------------------------
@@ -198,6 +204,7 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
     _loadShelfThresholdsForStatus();
     _connectSensorWebSocket();
     _loadUnreadNotificationStatus();
+    _loadHasFertilizerPumps();
   }
 
   @override
@@ -208,6 +215,23 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
     _referenceController.dispose();
 
     super.dispose();
+  }
+
+  Future<void> _loadHasFertilizerPumps() async {
+    try {
+      final status = await FertilizerService().getStatus(
+        siteId: widget.shelf['site_id'],
+        shelfId: widget.shelf['id'],
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _hasFertilizerPumps = (status['pumps'] as List).isNotEmpty;
+      });
+    } catch (e) {
+      debugPrint('Failed to check for fertilizer pumps: $e');
+    }
   }
 
   Future<void> _loadUnreadNotificationStatus() async {
@@ -635,6 +659,11 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
         title = 'Device Management';
         icon = Icons.devices_rounded;
         break;
+
+      case ShelfFunction.fertilizer:
+        title = 'Fertilizer';
+        icon = Icons.water_drop_rounded;
+        break;
     }
 
     return Container(
@@ -776,6 +805,12 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
           shelf: widget.shelf,
           organisation: widget.organisation,
           embedded: true,
+        );
+
+      case ShelfFunction.fertilizer:
+        return FertilizerPage(
+          shelf: widget.shelf,
+          organisation: widget.organisation,
         );
     }
   }
@@ -2490,6 +2525,14 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
                   title: 'Sensor Monitoring',
                   function: ShelfFunction.sensorMonitoring,
                 ),
+
+                if (_hasFertilizerPumps)
+                  _buildFunctionTile(
+                    bottomSheetContext: bottomSheetContext,
+                    icon: Icons.water_drop_rounded,
+                    title: 'Fertilizer',
+                    function: ShelfFunction.fertilizer,
+                  ),
 
                 _buildFunctionTile(
                   bottomSheetContext: bottomSheetContext,
