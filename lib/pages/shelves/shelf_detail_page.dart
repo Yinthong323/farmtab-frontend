@@ -157,8 +157,10 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
 
   Map<String, dynamic>? _shelfThresholds;
 
-  // Only a shelf with fertilizer pumps shows "Fertilizer" in the menu
+  // Only a shelf with fertilizer pumps shows "Fertilizer" in the menu, and
+  // one status line on the Monitor tab
   bool _hasFertilizerPumps = false;
+  Map<String, dynamic>? _fertilizerCard;
 
   // ------------------------------------------------------------
   // Shelf function navigation
@@ -204,7 +206,7 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
     _loadShelfThresholdsForStatus();
     _connectSensorWebSocket();
     _loadUnreadNotificationStatus();
-    _loadHasFertilizerPumps();
+    _loadFertilizerStatus();
   }
 
   @override
@@ -217,7 +219,7 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
     super.dispose();
   }
 
-  Future<void> _loadHasFertilizerPumps() async {
+  Future<void> _loadFertilizerStatus() async {
     try {
       final status = await FertilizerService().getStatus(
         siteId: widget.shelf['site_id'],
@@ -228,9 +230,10 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
 
       setState(() {
         _hasFertilizerPumps = (status['pumps'] as List).isNotEmpty;
+        _fertilizerCard = status['card'] as Map<String, dynamic>?;
       });
     } catch (e) {
-      debugPrint('Failed to check for fertilizer pumps: $e');
+      debugPrint('Failed to load the fertilizer status: $e');
     }
   }
 
@@ -373,7 +376,7 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
 
   Future<void> _refreshSensorReading() async {
     // Keep the current sensor values visible while refreshing.
-    await _loadLatestSensorReading();
+    await Future.wait([_loadLatestSensorReading(), _loadFertilizerStatus()]);
   }
   // ------------------------------------------------------------
   // WebSocket
@@ -811,6 +814,7 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
         return FertilizerPage(
           shelf: widget.shelf,
           organisation: widget.organisation,
+          onEditRange: _showQuickThresholdDialog,
         );
     }
   }
@@ -880,6 +884,16 @@ class _ShelfDetailPageState extends State<ShelfDetailPage>
             // 1. Quick Actions
             // ----------------------------------------------------
             _buildQuickActions(),
+
+            if (_fertilizerCard != null) ...[
+              const SizedBox(height: 14),
+              FertilizerStatusLine(
+                card: _fertilizerCard!,
+                onTap: () => setState(
+                  () => _selectedFunction = ShelfFunction.fertilizer,
+                ),
+              ),
+            ],
 
             const SizedBox(height: 24),
 

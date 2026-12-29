@@ -5,8 +5,10 @@ import 'growth_style.dart';
 
 // ─────────────────────────────────────────────────────────────
 // FERTILIZER
-// The two fertilizer pumps of this shelf: one dose per press, and
-// the log. Everyone can look; only admins can dose.
+// The two fertilizer pumps of this shelf: what the automatic control
+// is doing, the auto switch, one dose per press, and the log.
+// Everyone can look and change the range (the shelf's EC thresholds);
+// only admins can switch, dose and change the wait time and gain.
 // ─────────────────────────────────────────────────────────────
 
 class FertilizerPage extends StatefulWidget {
@@ -16,11 +18,15 @@ class FertilizerPage extends StatefulWidget {
   // Replaced in tests
   final FertilizerService? service;
 
+  // Opens the shelf's thresholds: EC min and max are the range used here
+  final Future<void> Function()? onEditRange;
+
   const FertilizerPage({
     super.key,
     required this.shelf,
     required this.organisation,
     this.service,
+    this.onEditRange,
   });
 
   @override
@@ -28,8 +34,7 @@ class FertilizerPage extends StatefulWidget {
 }
 
 class _FertilizerPageState extends State<FertilizerPage> {
-  late final FertilizerService _service =
-      widget.service ?? FertilizerService();
+  late final FertilizerService _service = widget.service ?? FertilizerService();
 
   Map<String, dynamic>? _status;
   List<Map<String, dynamic>> _events = [];
@@ -38,6 +43,8 @@ class _FertilizerPageState extends State<FertilizerPage> {
 
   // The pump whose dose is being sent or is running
   String? _dosingPump;
+
+  bool _switching = false;
 
   static const int _eventsPerPage = 50;
 
@@ -227,6 +234,67 @@ class _FertilizerPageState extends State<FertilizerPage> {
     _showMessage('No answer yet. Check the log before you dose again.');
   }
 
+  Future<void> _setAuto(bool enabled) async {
+    if (enabled &&
+        !await _confirm(
+          'Switch auto on?',
+          'The pumps will dose by themselves when EC stays below the minimum. '
+              'Check that both pumps are plugged in, the tubes are in the tank '
+              'and the bottles are not empty.',
+          'Switch on',
+        )) {
+      return;
+    }
+
+    setState(() => _switching = true);
+
+    try {
+      _showMessage(
+        await _service.setAuto(
+          siteId: _siteId,
+          shelfId: _shelfId,
+          enabled: enabled,
+        ),
+      );
+    } catch (e) {
+      _showMessage(_plainError(e));
+    } finally {
+      if (mounted) setState(() => _switching = false);
+      await _load();
+    }
+  }
+
+  Future<void> _editSettings(Map<String, dynamic> auto) async {
+    final values = await showDialog<(int, double)>(
+      context: context,
+      builder: (_) => _SettingsDialog(
+        waitHours: auto['wait_hours'] as int,
+        gain: (auto['gain'] as num).toDouble(),
+      ),
+    );
+
+    if (values == null || !mounted) return;
+
+    try {
+      await _service.updateSettings(
+        siteId: _siteId,
+        shelfId: _shelfId,
+        waitHours: values.$1,
+        gain: values.$2,
+      );
+      _showMessage('Settings saved.');
+    } catch (e) {
+      _showMessage(_plainError(e));
+    }
+
+    await _load();
+  }
+
+  Future<void> _editRange() async {
+    await widget.onEditRange!();
+    if (mounted) await _load();
+  }
+
   // ============================================================
   // BUILD
   // ============================================================
@@ -277,13 +345,25 @@ class _FertilizerPageState extends State<FertilizerPage> {
     final pumps = (status['pumps'] as List)
         .map((p) => Map<String, dynamic>.from(p as Map))
         .toList();
+    final auto = Map<String, dynamic>.from(status['auto'] as Map);
 
     return [
       if (_error != null) ...[
-        _notice('Could not refresh: $_error', GrowthColors.red, GrowthColors.redSoft),
+        _notice(
+          'Could not refresh: $_error',
+          GrowthColors.red,
+          GrowthColors.redSoft,
+        ),
         const SizedBox(height: 12),
       ],
-      _buildEc(Map<String, dynamic>.from(status['ec'] as Map)),
+      if (status['card'] != null) ...[
+        _buildStatusCard(
+          Map<String, dynamic>.from(status['card'] as Map),
+          auto,
+        ),
+        const SizedBox(height: 14),
+      ],
+      _buildEc(Map<String, dynamic>.from(status['ec'] as Map), auto),
       for (final pump in pumps) ...[
         const SizedBox(height: 14),
         _buildPump(pump),
@@ -317,7 +397,104 @@ class _FertilizerPageState extends State<FertilizerPage> {
     );
   }
 
-  Widget _buildEc(Map<String, dynamic> ec) {
+  Widget _buildStatusCard(
+    Map<String, dynamic> card,
+    Map<String, dynamic> auto,
+  ) {
+    final (icon, color, background) = fertilizerStateStyle(card['state']);
+    final enabled = auto['enabled'] == true;
+    final detail = card['detail']?.toString() ?? '';
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: GrowthStyle.card(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              GrowthStyle.iconChip(icon, color, background),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      card['title'].toString(),
+                      style: GrowthStyle.text(
+                        size: 16,
+                        weight: FontWeight.w700,
+                      ),
+                    ),
+                    if (detail.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        detail,
+                        style: GrowthStyle.text(
+                          size: 12.5,
+                          color: GrowthColors.body,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (auto['check_overdue'] == true) ...[
+            const SizedBox(height: 12),
+            _notice(
+              auto['last_check_at'] == null
+                  ? 'The hourly check has not run yet.'
+                  : 'The hourly check does not run. '
+                        'Last check: ${_time(auto['last_check_at'])}.',
+              GrowthColors.body,
+              GrowthColors.amberSoft,
+            ),
+          ],
+          const Divider(height: 24, color: GrowthColors.line),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Auto fertilization',
+                  style: GrowthStyle.text(size: 14, weight: FontWeight.w700),
+                ),
+              ),
+              if (_isAdmin)
+                Switch(
+                  value: enabled,
+                  activeTrackColor: GrowthColors.accent,
+                  onChanged: _switching ? null : _setAuto,
+                )
+              else
+                GrowthStyle.pill(
+                  enabled ? 'On' : 'Off',
+                  enabled ? GrowthColors.accentStrong : GrowthColors.body,
+                  enabled ? GrowthColors.accentSoft : GrowthColors.line,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _link(String text, VoidCallback onPressed) {
+    return TextButton(
+      style: TextButton.styleFrom(
+        foregroundColor: GrowthColors.accentStrong,
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(0, 32),
+      ),
+      onPressed: onPressed,
+      child: Text(text),
+    );
+  }
+
+  Widget _buildEc(Map<String, dynamic> ec, Map<String, dynamic> auto) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: GrowthStyle.card(),
@@ -345,6 +522,22 @@ class _FertilizerPageState extends State<FertilizerPage> {
                   'Target ${_whole(ec['target'])}',
                   style: GrowthStyle.text(size: 12.5, color: GrowthColors.body),
                 ),
+                const SizedBox(height: 2),
+                Text(
+                  'Wait time ${auto['wait_hours']} h  \u00B7  '
+                  'Gain +${_whole(auto['gain'])} per dose',
+                  style: GrowthStyle.text(size: 12.5, color: GrowthColors.body),
+                ),
+                if (_isAdmin || widget.onEditRange != null)
+                  Wrap(
+                    spacing: 18,
+                    children: [
+                      if (widget.onEditRange != null)
+                        _link('Edit range', _editRange),
+                      if (_isAdmin)
+                        _link('Edit wait and gain', () => _editSettings(auto)),
+                    ],
+                  ),
               ],
             ),
           ),
@@ -424,8 +617,19 @@ class _FertilizerPageState extends State<FertilizerPage> {
   Widget _buildEvent(Map<String, dynamic> event) {
     final (title, color) = switch ((event['kind'], event['status'])) {
       ('REBOOT', _) => ('Pi restarted', GrowthColors.amber),
+      ('WOULD_DOSE', _) => ('Would dose (auto is off)', GrowthColors.blue),
+      ('SKIP', _) => ('No dose', GrowthColors.muted),
+      ('SESSION_START', _) => ('Session started', GrowthColors.teal),
+      ('SESSION_STOP', _) => ('Session stopped', GrowthColors.teal),
+      ('GAIN', _) => ('Gain', GrowthColors.blue),
+      ('RANGE', _) => ('EC range changed', GrowthColors.blue),
+      ('NO_RISE', _) => ('EC did not rise', GrowthColors.red),
+      ('AUTO_ON', _) => ('Auto switched on', GrowthColors.accent),
+      ('AUTO_OFF', _) => ('Auto switched off', GrowthColors.amber),
       (_, 'DONE') => ('Dose ${event['ml']} ml', GrowthColors.accent),
       (_, 'SENT') => ('Dose sent, waiting', GrowthColors.muted),
+      (_, 'PLANNED') => ('Dose planned', GrowthColors.muted),
+      (_, 'CANCELLED') => ('Dose cancelled', GrowthColors.muted),
       (_, 'UNKNOWN') => ('Dose may have run', GrowthColors.amber),
       _ => ('Dose did not run', GrowthColors.red),
     };
@@ -435,12 +639,17 @@ class _FertilizerPageState extends State<FertilizerPage> {
       for (final hours in const [1, 2, 3])
         if (event['ec_after_${hours}h'] != null)
           '$hours h ${_whole(event['ec_after_${hours}h'])}',
+      if (event['gain'] != null) 'Gain ${_signed(event['gain'])}',
     ];
 
     final details = [
       [
         _time(event['created_at']),
         if (event['requested_by'] != null) event['requested_by'],
+        if (event['kind'] == 'DOSE')
+          event['source'] == 'auto' ? 'Auto' : 'Manual',
+        if (event['kind'] == 'DOSE') '${_short(event['seconds'])} s',
+        if (event['source'] == 'simulation') 'Simulation',
       ].join('  \u00B7  '),
       if (ecParts.isNotEmpty) ecParts.join('  \u00B7  '),
       if (event['reason'] != null) event['reason'].toString(),
@@ -462,7 +671,9 @@ class _FertilizerPageState extends State<FertilizerPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${event['pump']}  \u00B7  $title',
+                  event['pump'] == null
+                      ? title
+                      : '${event['pump']}  \u00B7  $title',
                   style: GrowthStyle.text(size: 13.5, weight: FontWeight.w700),
                 ),
                 for (final line in details)
@@ -497,6 +708,10 @@ class _FertilizerPageState extends State<FertilizerPage> {
         : value.toString();
   }
 
+  // 75.0 -> "+75", -3.0 -> "-3"
+  String _signed(dynamic value) =>
+      value is num && value >= 0 ? '+${_whole(value)}' : _whole(value);
+
   // The server sends Malaysia time ("2026-12-28T14:05:00+08:00"). Shown as it
   // is, so a phone in another time zone shows the shelf's own time.
   String _time(dynamic value) {
@@ -504,5 +719,169 @@ class _FertilizerPageState extends State<FertilizerPage> {
     if (text.length < 16) return '--';
     return '${text.substring(8, 10)}/${text.substring(5, 7)} '
         '${text.substring(11, 16)}';
+  }
+}
+
+// Icon, colour and background of each state of the status card
+(IconData, Color, Color) fertilizerStateStyle(dynamic state) => switch (state) {
+  'normal' || 'target' => (
+    Icons.check_circle_outline_rounded,
+    GrowthColors.accentStrong,
+    GrowthColors.accentSoft,
+  ),
+  'dosing' || 'mixing' => (
+    Icons.water_drop_rounded,
+    GrowthColors.blue,
+    GrowthColors.blueSoft,
+  ),
+  'paused' || 'no_data' => (
+    Icons.pause_circle_outline_rounded,
+    GrowthColors.red,
+    GrowthColors.redSoft,
+  ),
+  'watching' || 'high' => (
+    Icons.visibility_outlined,
+    GrowthColors.amber,
+    GrowthColors.amberSoft,
+  ),
+  _ => (Icons.power_settings_new_rounded, GrowthColors.body, GrowthColors.line),
+};
+
+// One line for the Sensor Monitoring page. A tap opens the Fertilizer page.
+class FertilizerStatusLine extends StatelessWidget {
+  final Map<String, dynamic> card;
+  final VoidCallback onTap;
+
+  const FertilizerStatusLine({
+    super.key,
+    required this.card,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, color, background) = fertilizerStateStyle(card['state']);
+
+    return Material(
+      color: background,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          child: Row(
+            children: [
+              Icon(icon, size: 18, color: color),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Fertilizer: ${card['title']}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GrowthStyle.text(size: 13, weight: FontWeight.w700),
+                ),
+              ),
+              const Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: GrowthColors.muted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// Wait time and gain. Returns (hours, gain), or null if cancelled.
+class _SettingsDialog extends StatefulWidget {
+  final int waitHours;
+  final double gain;
+
+  const _SettingsDialog({required this.waitHours, required this.gain});
+
+  @override
+  State<_SettingsDialog> createState() => _SettingsDialogState();
+}
+
+class _SettingsDialogState extends State<_SettingsDialog> {
+  final _form = GlobalKey<FormState>();
+  late final _wait = TextEditingController(text: '${widget.waitHours}');
+  late final _gain = TextEditingController(
+    text: widget.gain.toStringAsFixed(0),
+  );
+
+  @override
+  void dispose() {
+    _wait.dispose();
+    _gain.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    if (!_form.currentState!.validate()) return;
+
+    Navigator.pop(context, (int.parse(_wait.text), double.parse(_gain.text)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(
+        'Wait time and gain',
+        style: GrowthStyle.text(size: 16.5, weight: FontWeight.w700),
+      ),
+      content: Form(
+        key: _form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              controller: _wait,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Wait after pump A (hours)',
+              ),
+              validator: (text) {
+                final value = int.tryParse(text ?? '');
+                return value == null || value < 1 || value > 24
+                    ? '1 to 24, whole hours'
+                    : null;
+              },
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _gain,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'EC rise per dose (\u00B5S/cm)',
+                helperText: 'Updated after every measured dose',
+              ),
+              validator: (text) {
+                final value = double.tryParse(text ?? '');
+                return value == null || value < 10 || value > 500
+                    ? '10 to 500'
+                    : null;
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: GrowthStyle.primaryButton,
+          onPressed: _save,
+          child: const Text('Save'),
+        ),
+      ],
+    );
   }
 }

@@ -708,6 +708,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../devices/devices_page.dart';
+import '../notifications/fertilizer_alert.dart';
 import '../profile/profile_page.dart';
 import '../sites/sites_page.dart';
 
@@ -920,6 +921,8 @@ class _HomePageState extends State<HomePage> {
 
     final isHigh = alertType == 'HIGH';
 
+    final isFertilizer = isFertilizerAlert(alert);
+
     return Positioned(
       top: 0,
       left: 16,
@@ -978,7 +981,9 @@ class _HomePageState extends State<HomePage> {
                           children: [
                             Expanded(
                               child: Text(
-                                'Sensor Alert',
+                                isFertilizer
+                                    ? fertilizerAlertTitle(alert)
+                                    : 'Sensor Alert',
                                 style: FarmTabTheme.font(
                                   size: 15,
                                   weight: FontWeight.w700,
@@ -986,35 +991,36 @@ class _HomePageState extends State<HomePage> {
                                 ),
                               ),
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isHigh
-                                    ? Colors.red.shade50
-                                    : Colors.orange.shade50,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                alertType,
-                                style: FarmTabTheme.font(
-                                  size: 11,
-                                  weight: FontWeight.w700,
+                            if (!isFertilizer)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
                                   color: isHigh
-                                      ? Colors.red.shade700
-                                      : Colors.orange.shade700,
+                                      ? Colors.red.shade50
+                                      : Colors.orange.shade50,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  alertType,
+                                  style: FarmTabTheme.font(
+                                    size: 11,
+                                    weight: FontWeight.w700,
+                                    color: isHigh
+                                        ? Colors.red.shade700
+                                        : Colors.orange.shade700,
+                                  ),
                                 ),
                               ),
-                            ),
                           ],
                         ),
 
                         const SizedBox(height: 8),
 
                         Text(
-                          '$shelfName • $sensorType',
+                          isFertilizer ? shelfName : '$shelfName • $sensorType',
                           style: FarmTabTheme.font(
                             size: 12,
                             weight: FontWeight.w600,
@@ -1025,7 +1031,9 @@ class _HomePageState extends State<HomePage> {
                         const SizedBox(height: 6),
 
                         Text(
-                          'Value: $value   Threshold: $thresholdValue',
+                          isFertilizer
+                              ? alert['message']?.toString() ?? ''
+                              : 'Value: $value   Threshold: $thresholdValue',
                           style: FarmTabTheme.font(
                             size: 10,
                             weight: FontWeight.w400,

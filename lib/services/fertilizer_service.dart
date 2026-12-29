@@ -12,7 +12,7 @@ class ConfirmNeededException implements Exception {
   const ConfirmNeededException(this.message);
 }
 
-// Fertilizer pumps of a shelf: status, log, manual doses.
+// Fertilizer pumps of a shelf: status, log, manual doses, auto switch.
 class FertilizerService {
   static const Duration _timeout = Duration(seconds: 15);
 
@@ -92,7 +92,10 @@ class FertilizerService {
     required int eventId,
   }) async {
     final response = await http
-        .get(_uri(siteId, shelfId, '/events/$eventId'), headers: await _headers())
+        .get(
+          _uri(siteId, shelfId, '/events/$eventId'),
+          headers: await _headers(),
+        )
         .timeout(_timeout);
 
     return Map<String, dynamic>.from(
@@ -118,5 +121,40 @@ class FertilizerService {
 
     return (_decode(response, 'Unable to send the dose.') as Map)['event_id']
         as int;
+  }
+
+  // Returns the server's message, for example that pump B was cancelled
+  Future<String> setAuto({
+    required int siteId,
+    required int shelfId,
+    required bool enabled,
+  }) async {
+    final response = await http
+        .put(
+          _uri(siteId, shelfId, '/auto'),
+          headers: await _headers(),
+          body: jsonEncode({'enabled': enabled}),
+        )
+        .timeout(_timeout);
+
+    return (_decode(response, 'Unable to switch auto.') as Map)['message']
+        .toString();
+  }
+
+  Future<void> updateSettings({
+    required int siteId,
+    required int shelfId,
+    required int waitHours,
+    required double gain,
+  }) async {
+    final response = await http
+        .put(
+          _uri(siteId, shelfId, '/settings'),
+          headers: await _headers(),
+          body: jsonEncode({'wait_hours': waitHours, 'gain': gain}),
+        )
+        .timeout(_timeout);
+
+    _decode(response, 'Unable to save the settings.');
   }
 }

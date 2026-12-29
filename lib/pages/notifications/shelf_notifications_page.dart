@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../services/notification_service.dart';
+import 'fertilizer_alert.dart';
 
 // ─────────────────────────────────────────────────────────────
 // FARMTAB DESIGN TOKENS (same system used across the app)
@@ -457,7 +458,9 @@ class _ShelfNotificationsPageState extends State<ShelfNotificationsPage>
 
               Expanded(
                 child: Text(
-                  _getAlertTitle(sensorType, alertType),
+                  isFertilizerAlert(notification)
+                      ? fertilizerAlertTitle(notification)
+                      : _getAlertTitle(sensorType, alertType),
                   style: FarmTabTheme.font(
                     size: 15,
                     weight: FontWeight.w700,
@@ -478,31 +481,42 @@ class _ShelfNotificationsPageState extends State<ShelfNotificationsPage>
           const Divider(color: FarmTabTheme.border, height: 1),
           const SizedBox(height: 14),
 
-          // ── Value vs Threshold — organized side by side
-          Row(
-            children: [
-              Expanded(
-                child: _buildReadingBlock(
-                  label: 'Reading',
-                  value: value,
-                  color: statusColor,
+          // ── A fertilizer alert has a message instead of values
+          if (isFertilizerAlert(notification))
+            Text(
+              notification['message']?.toString() ?? '',
+              style: FarmTabTheme.font(
+                size: 13,
+                weight: FontWeight.w400,
+                color: FarmTabTheme.textB,
+              ),
+            )
+          else
+            // ── Value vs Threshold — organized side by side
+            Row(
+              children: [
+                Expanded(
+                  child: _buildReadingBlock(
+                    label: 'Reading',
+                    value: value,
+                    color: statusColor,
+                  ),
                 ),
-              ),
-              Container(
-                width: 1,
-                height: 30,
-                color: FarmTabTheme.border,
-                margin: const EdgeInsets.symmetric(horizontal: 14),
-              ),
-              Expanded(
-                child: _buildReadingBlock(
-                  label: 'Threshold',
-                  value: threshold,
-                  color: FarmTabTheme.textB,
+                Container(
+                  width: 1,
+                  height: 30,
+                  color: FarmTabTheme.border,
+                  margin: const EdgeInsets.symmetric(horizontal: 14),
                 ),
-              ),
-            ],
-          ),
+                Expanded(
+                  child: _buildReadingBlock(
+                    label: 'Threshold',
+                    value: threshold,
+                    color: FarmTabTheme.textB,
+                  ),
+                ),
+              ],
+            ),
 
           const SizedBox(height: 14),
 
